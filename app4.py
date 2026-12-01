@@ -1,3 +1,8 @@
+'''ACTUALIZACIONES PARA LOS SIGUIENTES INTERGRANTES: 
+ASTRID-Centrar las pantallas de docentes y directivos,  agregar el botón de eliminar
+BEATRIZ-Eliminar datos personales de docente,director;Notificaciones del directivo,Separar las conductas de alertas
+FRIDA-Nombres de los alumnos se acomoden por apellido Y recopilar formato de cartas compromiso y documentacion
+NERI-Ajuste de entrys y boton de mostrar contraseña'''
 from __future__ import annotations
 import os, sys, hashlib, hmac, secrets, tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
