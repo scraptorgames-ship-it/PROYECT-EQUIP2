@@ -1,14 +1,8 @@
-"""PRIMARIA NEZAHUALCOYOTL | CONTROL ESCOLAR
-Aplicación de un solo archivo: interfaz Tkinter, esquema MySQL y ayuda de instalación.
-Requisitos externos: Windows 10/11, Python 3.11+, XAMPP/MySQL.
-Instalación: py -m pip install mysql-connector-python openpyxl
-Ejecución: py app.py
-MySQL se configura con NEZA_DB_HOST, NEZA_DB_PORT, NEZA_DB_USER, NEZA_DB_PASSWORD.
-Cuentas de demostración: director/director y docente1/docente1 ... docente6/docente6.
-Cambie todas las contraseñas de demostración antes de usar información real.
-Excel: encabezados requeridos nombre, grupo; opcionales numero_lista, tutor, telefono, correo.
-La aplicación crea la base de datos y las tablas automáticamente.
-"""
+'''ACTUALIZACIONES PARA LOS SIGUIENTES INTERGRANTES: 
+ASTRID-Centrar las pantallas de docentes y directivos,  agregar el botón de eliminar
+BEATRIZ-Eliminar datos personales de docente,director;Notificaciones del directivo,Separar las conductas de alertas
+FRIDA-Nombres de los alumnos se acomoden por apellido Y recopilar formato de cartas compromiso y documentacion
+NERI-Ajuste de entrys y boton de mostrar contraseña'''
 from __future__ import annotations
 import os, sys, hashlib, hmac, secrets, tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
@@ -21,17 +15,23 @@ DB_CONFIG = dict(host=os.getenv('NEZA_DB_HOST','127.0.0.1'), port=int(os.getenv(
                  charset='utf8mb4', use_unicode=True)
 # Cada elemento visual tiene su propia clave para personalización independiente.
 THEME = {
- 'login_blue':'#19324D','login_white':'#FFFFFF','login_accent':'#A8D5D3','background':'#FFFFFF',
+ 'login_blue':'#19324D','login_white':'#FFFFFF','login_accent':'#77C9D0','background':'#F3F6F8',
  'header':'#19324D','sidebar':'#19324D','sidebar_text':'#FFFFFF','sidebar_hover':'#28516F',
  'title':'#19324D','subtitle':'#64748B','card_present_bg':'#E7F5EC','card_present_fg':'#207547',
  'card_absence_bg':'#FBE9E9','card_absence_fg':'#B42318','card_late_bg':'#FFF3D9','card_late_fg':'#946200',
- 'card_neutral_bg':'#FFFFFF','card_neutral_fg':'#19324D','button_primary_bg':'#167D8D',
-#Modifique el color del boton -Beatriz Adriana Tolentino Teco
- 'button_primary_bg':'#19324D', 
+ 'card_neutral_bg':'#FFFFFF','card_neutral_fg':'#19324D','button_primary_bg':"#19324D",
  'button_primary_fg':'#FFFFFF','button_secondary_bg':'#E5F2F8','button_secondary_fg':'#19324D',
  'table_bg':'#FFFFFF','table_heading_bg':'#D7E8F0','table_fg':'#19324D','table_selected':'#B9E5EA',
  'present_row':'#E7F5EC','absence_row':'#FBE9E9','late_row':'#FFF3D9','border':'#DCE5EA',
- 'panel':'#FFFFFF','success':'#207547','danger':'#B42318','warning':'#946200'
+ 'panel':'#FFFFFF','success':'#207547','danger':'#B42318','warning':'#946200',
+ # Colores específicos de los controles de asistencia y justificantes.
+ 'btn_present':'#2E9D62','btn_absence':'#D64545','btn_late':'#F2C94C',
+ 'btn_justification':'#8E5AC7',
+ # Campos de captura: azul muy claro, texto oscuro y borde visible.
+ 'entry_bg':'#EAF4FC','entry_fg':'#19324D','entry_border':'#B8CCDA',
+ 'entry_focus':'#2878B7',
+ # Azul medio inspirado en el tono de Facebook, sin usar un nombre de marca.
+ 'notifications_bg':'#2F78B7','notifications_fg':'#FFFFFF'
 }
 
 def hash_pw(password:str)->str:
@@ -212,28 +212,78 @@ class App(tk.Tk):
         s.configure('TCombobox',padding=6)
     def clear(self):
         for w in self.winfo_children(): w.destroy()
-    def btn(self,parent,text,cmd,primary=False):
-        return tk.Button(parent,text=text,command=cmd,bg=THEME['button_primary_bg'] if primary else THEME['button_secondary_bg'],fg=THEME['button_primary_fg'] if primary else THEME['button_secondary_fg'],activebackground=THEME['sidebar_hover'],activeforeground='white',relief='flat',bd=0,cursor='hand2',font=('Segoe UI',9,'bold'),padx=12,pady=8)
+
+    def btn(self, parent, text, cmd, primary=False, width=None, height=2,
+            font_size=11, padx=12, pady=8, color=None):
+        bg = color[0] if color else (THEME['button_primary_bg'] if primary else THEME['button_secondary_bg'])
+        fg = color[1] if color else (THEME['button_primary_fg'] if primary else THEME['button_secondary_fg'])
+        active_bg = color[2] if color else THEME['sidebar_hover']
+        return tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg,
+                         activebackground=active_bg, activeforeground=fg,
+                         relief='flat', bd=0, cursor='hand2',
+                         font=('Segoe UI', font_size, 'bold'),
+                         width=width if width is not None else 0, height=height,
+                         padx=padx, pady=pady)
+
+    def entry(self, parent, **kwargs):
+        """Crea campos de texto con estilo uniforme y foco visible."""
+        kwargs.setdefault('bg', THEME['entry_bg'])
+        kwargs.setdefault('fg', THEME['entry_fg'])
+        kwargs.setdefault('insertbackground', THEME['entry_fg'])
+        kwargs.setdefault('relief', 'flat')
+        kwargs.setdefault('bd', 0)
+        kwargs.setdefault('highlightthickness', 1)
+        kwargs.setdefault('highlightbackground', THEME['entry_border'])
+        kwargs.setdefault('highlightcolor', THEME['entry_focus'])
+        kwargs.setdefault('font', ('Segoe UI', 10))
+        widget = tk.Entry(parent, **kwargs)
+        widget.bind('<FocusIn>', lambda _event, w=widget: w.configure(
+            highlightbackground=THEME['entry_focus'], highlightcolor=THEME['entry_focus']))
+        widget.bind('<FocusOut>', lambda _event, w=widget: w.configure(
+            highlightbackground=THEME['entry_border'], highlightcolor=THEME['entry_focus']))
+        return widget
+
+    def renumber_group_lists(self):
+        """Reinicia la numeración por grupo, sin mezclar listas entre grupos."""
+        for group in query('SELECT id FROM grupos ORDER BY id'):
+            rows = query(
+                'SELECT id FROM alumnos WHERE grupo_id=%s ORDER BY numero_lista, nombre, id',
+                (group['id'],)
+            )
+            if not rows:
+                continue
+            # Primero se usan valores temporales únicos para evitar colisiones
+            # con la restricción UNIQUE(grupo_id, numero_lista).
+            temporary = [(-100000000 - row['id'], row['id']) for row in rows]
+            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s', temporary)
+            final_numbers = [(number, row['id']) for number, row in enumerate(rows, start=1)]
+            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s', final_numbers)
+
+        
     def login(self):
         self.user=None; self.clear(); base=tk.Frame(self,bg=THEME['login_white']); base.pack(fill='both',expand=True)
         left=tk.Frame(base,bg=THEME['login_blue']); left.place(relx=0,rely=0,relwidth=.5,relheight=1)
         # Decoración escolar dentro de la mitad azul.
         tk.Canvas(left,bg=THEME['login_blue'],highlightthickness=0).place(relx=0,rely=0,relwidth=1,relheight=1)
         tk.Label(left,text='✦',bg=THEME['login_blue'],fg=THEME['login_accent'],font=('Segoe UI',52)).place(relx=.14,rely=.13)
-        tk.Label(left,text='NZ',bg=THEME['login_blue'],fg=THEME['login_accent'],font=('Segoe UI',62,'bold')).place(relx=.5,rely=.28,anchor='center')
-        tk.Label(left,text='PRIMARIA\nNEZAHUALCÓYOTL',bg=THEME['login_blue'],fg='white',font=('Segoe UI',27,'bold'),justify='center').place(relx=.5,rely=.49,anchor='center')
+        tk.Label(left,text='NZ',bg=THEME['login_blue'],fg=THEME['login_accent'],font=('Impact',62,'bold')).place(relx=.5,rely=.28,anchor='center')
+        tk.Label(left,text='PRIMARIA\nNEZAHUALCÓYOTL',bg=THEME['login_blue'],fg='white',font=('Impact',50,'bold'),justify='center').place(relx=.5,rely=.49,anchor='center')
         tk.Label(left,text='CONTROL ESCOLAR',bg=THEME['login_blue'],fg='#BFE5EA',font=('Segoe UI',15,'bold')).place(relx=.5,rely=.64,anchor='center')
         tk.Label(left,text='Asistencia  •  Seguimiento  •  Gestión',bg=THEME['login_blue'],fg='#D5E5F1',font=('Segoe UI',11)).place(relx=.5,rely=.70,anchor='center')
-        tk.Label(left,text='✧                                      ✧',bg=THEME['login_blue'],fg='#47718B',font=('Segoe UI',28)).place(relx=.5,rely=.86,anchor='center')
+        tk.Label(left,text='✧                                      ✧',bg=THEME['login_blue'],fg='#47718B',font=('Segoe UI',45)).place(relx=.5,rely=.86,anchor='center')
         right=tk.Frame(base,bg=THEME['login_white']); right.place(relx=.5,rely=0,relwidth=.5,relheight=1)
-        form=tk.Frame(right,bg='white'); form.place(relx=.5,rely=.5,anchor='center',relwidth=.68)
-        tk.Label(form,text='Bienvenido',bg='white',fg=THEME['title'],font=('Segoe UI',29,'bold')).pack(anchor='w',pady=(0,6))
-        tk.Label(form,text='Inicia sesión para ingresar al sistema escolar',bg='white',fg=THEME['subtitle'],font=('Segoe UI',11)).pack(anchor='w',pady=(0,28))
-        tk.Label(form,text='Usuario',bg='white',fg=THEME['title'],font=('Segoe UI',10,'bold')).pack(anchor='w')
-        self.user_entry=tk.Entry(form,font=('Segoe UI',12),relief='solid',bd=1); self.user_entry.pack(fill='x',ipady=9,pady=(5,18))
-        tk.Label(form,text='Contraseña',bg='white',fg=THEME['title'],font=('Segoe UI',10,'bold')).pack(anchor='w')
-        self.pass_entry=tk.Entry(form,font=('Segoe UI',12),show='●',relief='solid',bd=1); self.pass_entry.pack(fill='x',ipady=9,pady=(5,22))
-        self.btn(form,'Iniciar sesión',self.do_login,True).pack(fill='x',ipady=3)
+        form=tk.Frame(right,bg='white'); form.place(relx=.5,rely=.5,anchor='center',relwidth=.90)
+        tk.Label(form,text='Bienvenido👋🏻',bg='white',fg=THEME['title'],font=('Segoe UI',39,'bold')).pack(anchor='center',pady=(0,6))
+        tk.Label(form,text='Inicia sesión para ingresar al sistema escolar',bg='white',fg=THEME['subtitle'],font=('Segoe UI',25)).pack(anchor='center',pady=(0,28))
+        tk.Label(form,text='Ingresa tu Nombre de Usuario:',bg='white',fg=THEME['title'],font=('Segoe UI',20,'bold')).pack(anchor='center')
+        self.user_entry=self.entry(form,font=('Segoe UI',12),width=50,bg='#47718B',fg='#F3F5F5',
+                                   insertbackground='#FFFFFF'); self.user_entry.pack(ipady=9,pady=(5,18))
+        tk.Label(form,text='Ingresa Tu Contraseña:',bg='white',fg=THEME['title'],font=('Segoe UI',20,'bold')).pack(anchor='center')
+        self.pass_entry=self.entry(form,font=('Segoe UI',12),show='●',width=40,bg='#47718B',fg='#F3F5F5',
+                                   insertbackground='#FFFFFF'); self.pass_entry.pack(ipady=9,pady=(5,22))
+        tk.Label(form,text='',bg='white',fg=THEME['title'],font=('Segoe UI',11,'bold')).pack(anchor='center')
+
+        self.btn(form,'Iniciar sesión',self.do_login,True, width=40).pack(ipady=.5)
         tk.Label(form,text='Acceso autorizado para personal y tutores',bg='white',fg='#94A3B8',font=('Segoe UI',9)).pack(anchor='center',pady=22)
         self.pass_entry.bind('<Return>',lambda e:self.do_login()); self.user_entry.focus_set()
     def do_login(self):
@@ -310,7 +360,8 @@ class App(tk.Tk):
             self.card(row,'Alumnos activos',query('SELECT COUNT(*) n FROM alumnos WHERE activo=1')[0]['n'],THEME['card_neutral_bg'],THEME['card_neutral_fg'])
             pending_notifications=query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0",(self.user['id'],))[0]['n']
             pending_messages=query("SELECT COUNT(*) n FROM mensajes WHERE destinatario_id=%s AND tipo='DOCENTE_DIRECTOR' AND leido=0",(self.user['id'],))[0]['n']
-            self.card(row,'Notificaciones pendientes',pending_notifications+pending_messages,THEME['card_neutral_bg'],THEME['card_neutral_fg'])
+            self.card(row, 'Notificaciones pendientes', pending_notifications+pending_messages,
+                      THEME['notifications_bg'], THEME['notifications_fg'])
             tk.Label(self.content,text='Resumen por grupo',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(15,5))
             t=self.table(self.content,['Grupo','Alumnos','Presentes','Faltas','Justificadas','Pendientes','Retardos'],[130,90,95,80,105,100,90],9)
             rows=query("""SELECT g.id,g.nombre,COUNT(DISTINCT a.id) alumnos,
@@ -353,7 +404,13 @@ class App(tk.Tk):
             tree.insert('','end',iid=str(a['id']),values=(a['id'],a['numero_lista'],a['nombre'],state),tags=(state,))
         def setstate(st):
             for iid in tree.selection(): states[int(iid)]=st; tree.set(iid,'Estado',st); tree.item(iid,tags=(st,))
-        for st in ('Presente','Falta','Retardo'): self.btn(bar,st,lambda x=st:setstate(x)).pack(side='left',padx=4)
+        status_colors = {
+            'Presente': (THEME['btn_present'], '#FFFFFF', '#258451'),
+            'Falta': (THEME['btn_absence'], '#FFFFFF', '#B93636'),
+            'Retardo': (THEME['btn_late'], '#493900', '#E0B83E')
+        }
+        for st in ('Presente','Falta','Retardo'):
+            self.btn(bar, st, lambda x=st: setstate(x), color=status_colors[st]).pack(side='left', padx=4)
         def all_present():
             for a in students: states[a['id']]='Presente'; tree.set(str(a['id']),'Estado','Presente'); tree.item(str(a['id']),tags=('Presente',))
         self.btn(bar,'Todos presentes',all_present).pack(side='left',padx=4)
@@ -393,6 +450,7 @@ class App(tk.Tk):
         canvas.bind_all('<MouseWheel>',wheel)
         canvas.bind('<Destroy>',lambda e:canvas.unbind_all('<MouseWheel>'))
         self.content=page
+        self.renumber_group_lists()
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre')
         for g in groups:
             tk.Label(self.content,text='Grupo '+g['nombre'],bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=8)
@@ -420,6 +478,7 @@ class App(tk.Tk):
         sid=self.selected_id('student_table')
         if sid: self.student_form(sid)
     def student_form(self,sid=None,grupo_id=None):
+        self.renumber_group_lists()
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre')
         if not groups: messagebox.showwarning('Grupos','Primero registra un grupo.'); return
         old=(query('SELECT * FROM alumnos WHERE id=%s',(sid,)) or [None])[0] if sid else None
@@ -428,7 +487,7 @@ class App(tk.Tk):
         specs=[('Nombre completo','nombre'),('Nombre del tutor','tutor_nombre'),('Teléfono del tutor','tutor_telefono')]
         for label,key in specs:
             tk.Label(win,text=label,bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
-            e=tk.Entry(win,font=('Segoe UI',10)); e.pack(fill='x',padx=18,ipady=5); e.insert(0,str((old or {}).get(key) or '')); fields[key]=e
+            e=self.entry(win,font=('Segoe UI',10)); e.pack(fill='x',padx=18,ipady=5); e.insert(0,str((old or {}).get(key) or '')); fields[key]=e
         tk.Label(win,text='Grupo',bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
         gvar=tk.StringVar(value=next((g['nombre'] for g in groups if old and g['id']==old['grupo_id']),next((g['nombre'] for g in groups if g['id']==grupo_id),groups[0]['nombre'])))
         ttk.Combobox(win,textvariable=gvar,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
@@ -512,9 +571,9 @@ class App(tk.Tk):
     def teacher_form(self,uid=None):
         old=(query('SELECT * FROM usuarios WHERE id=%s',(uid,)) or [None])[0] if uid else None
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre'); win=tk.Toplevel(self); win.title('Datos del docente'); win.geometry('470x470'); win.grab_set(); fields={}
-        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario'),('Teléfono','telefono'),('Correo','correo')]:
-            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=tk.Entry(win); e.pack(fill='x',padx=18); e.insert(0,(old or {}).get(key) or ''); fields[key]=e
-        tk.Label(win,text='Contraseña inicial (dejar vacía para conservar)').pack(anchor='w',padx=18,pady=(9,1)); pw=tk.Entry(win,show='*'); pw.pack(fill='x',padx=18)
+        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario'),('Teléfono','telefono'),('Correo','correo'),('Dirección','direccion')]:
+            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=self.entry(win); e.pack(fill='x',padx=18); e.insert(0,(old or {}).get(key) or ''); fields[key]=e
+        tk.Label(win,text='Contraseña inicial (dejar vacía para conservar)').pack(anchor='w',padx=18,pady=(9,1)); pw=self.entry(win,show='*'); pw.pack(fill='x',padx=18)
         tk.Label(win,text='Grupo asignado').pack(anchor='w',padx=18,pady=(9,1)); current=next((g['nombre'] for g in groups if old and query('SELECT id FROM grupos WHERE id=%s AND docente_id=%s',(g['id'],uid))),groups[0]['nombre'] if groups else ''); gv=tk.StringVar(value=current); ttk.Combobox(win,textvariable=gv,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
         def save():
             try:
@@ -544,10 +603,10 @@ class App(tk.Tk):
         if not students: tk.Label(self.content,text='No hay alumnos activos en tu grupo.',bg=THEME['background']).pack(); return
         form=tk.Frame(self.content,bg='white'); form.pack(fill='x',pady=10); opts={f"{a['nombre']} · {group['nombre']}":a for a in students}; sv=tk.StringVar(value=next(iter(opts)))
         tk.Label(form,text='Alumno',bg='white').pack(anchor='w',padx=14,pady=(12,2)); ttk.Combobox(form,textvariable=sv,values=list(opts),state='readonly').pack(fill='x',padx=14)
-        tk.Label(form,text='Título',bg='white').pack(anchor='w',padx=14,pady=(9,2)); title=tk.Entry(form); title.pack(fill='x',padx=14)
+        tk.Label(form,text='Título',bg='white').pack(anchor='w',padx=14,pady=(9,2)); title=self.entry(form); title.pack(fill='x',padx=14)
         tk.Label(form,text='Gravedad',bg='white').pack(anchor='w',padx=14,pady=(9,2)); sev=tk.StringVar(value='Leve'); ttk.Combobox(form,textvariable=sev,values=['Leve','Media','Grave'],state='readonly').pack(fill='x',padx=14)
         tk.Label(form,text='Descripción',bg='white').pack(anchor='w',padx=14,pady=(9,2)); desc=tk.Text(form,height=5); desc.pack(fill='x',padx=14)
-        tk.Label(form,text='Medida o seguimiento (opcional)',bg='white').pack(anchor='w',padx=14,pady=(9,2)); measure=tk.Entry(form); measure.pack(fill='x',padx=14)
+        tk.Label(form,text='Medida o seguimiento (opcional)',bg='white').pack(anchor='w',padx=14,pady=(9,2)); measure=self.entry(form); measure.pack(fill='x',padx=14)
         def save():
             a=opts[sv.get()]; ti=title.get().strip(); de=desc.get('1.0','end').strip()
             if not ti or not de: messagebox.showwarning('Datos','Completa el título y la descripción.'); return
@@ -581,7 +640,7 @@ class App(tk.Tk):
         opts={f"{r['nombre']} · {fmtdate(r['fecha'])}":r['id'] for r in rows}
         if opts:
             form=tk.Frame(self.content,bg='white'); form.pack(fill='x',pady=8); sv=tk.StringVar(value=next(iter(opts))); ttk.Combobox(form,textvariable=sv,values=list(opts),state='readonly').pack(fill='x',padx=12,pady=8)
-            reason=tk.Entry(form); reason.pack(fill='x',padx=12,pady=8); reason.insert(0,'Motivo del justificante')
+            reason=self.entry(form); reason.pack(fill='x',padx=12,pady=8); reason.insert(0,'Motivo del justificante')
             def save():
                 aid=opts[sv.get()]; why=reason.get().strip()
                 if not why or why=='Motivo del justificante': messagebox.showwarning('Datos','Escribe el motivo.'); return
@@ -591,7 +650,8 @@ class App(tk.Tk):
                     else: execute('INSERT INTO justificantes(asistencia_id,motivo) VALUES(%s,%s)',(aid,why))
                     messagebox.showinfo('Justificante','Justificante enviado a dirección.'); self.justifications_teacher()
                 except Exception as e: messagebox.showerror('Justificante',str(e))
-            self.btn(form,'Enviar justificante',save,True).pack(anchor='e',padx=12,pady=8)
+            self.btn(form, 'Enviar justificante', save,
+                     color=(THEME['btn_justification'], '#FFFFFF', '#7444A8')).pack(anchor='e', padx=12, pady=8)
         else: tk.Label(self.content,text='No hay faltas registradas para justificar.',bg=THEME['background']).pack(anchor='w')
         t=self.table(self.content,['Fecha','Alumno','Motivo','Estado','Respuesta'],[110,180,320,120,250],10)
         for r in query('SELECT s.fecha,a.nombre,j.motivo,j.estado,j.respuesta FROM justificantes j JOIN asistencias s ON s.id=j.asistencia_id JOIN alumnos a ON a.id=s.alumno_id WHERE s.grupo_id=%s ORDER BY j.id DESC',(group['id'],)):
@@ -619,10 +679,10 @@ class App(tk.Tk):
         students=query('SELECT a.id,a.nombre,g.id grupo_id,g.nombre grupo FROM alumnos a JOIN grupos g ON g.id=a.grupo_id WHERE a.activo=1 ORDER BY g.nombre,a.nombre')
         if not students: tk.Label(self.content,text='No hay alumnos activos.',bg=THEME['background']).pack(); return
         form=tk.Frame(self.content,bg='white'); form.pack(fill='x',pady=7); opts={f"{a['nombre']} · {a['grupo']}":a for a in students}; sv=tk.StringVar(value=next(iter(opts))); ttk.Combobox(form,textvariable=sv,values=list(opts),state='readonly').pack(fill='x',padx=12,pady=7)
-        title=tk.Entry(form); title.pack(fill='x',padx=12,pady=4); title.insert(0,'Título de la carta')
-        reason=tk.Entry(form); reason.pack(fill='x',padx=12,pady=4); reason.insert(0,'Motivo')
+        title=self.entry(form); title.pack(fill='x',padx=12,pady=4); title.insert(0,'Título de la carta')
+        reason=self.entry(form); reason.pack(fill='x',padx=12,pady=4); reason.insert(0,'Motivo')
         commit=tk.Text(form,height=3); commit.pack(fill='x',padx=12,pady=4); commit.insert('1.0','Compromisos establecidos')
-        follow=tk.Entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento AAAA-MM-DD (opcional)')
+        follow=self.entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento AAAA-MM-DD (opcional)')
         def save():
             a=opts[sv.get()]; why=reason.get().strip(); commitments=commit.get('1.0','end').strip(); ti=title.get().strip() or 'Carta compromiso'; f=follow.get().strip()
             if not why or why=='Motivo' or not commitments or commitments=='Compromisos establecidos': messagebox.showwarning('Datos','Completa el motivo y los compromisos.'); return
@@ -678,7 +738,7 @@ class App(tk.Tk):
             recipients=query("SELECT id,nombre FROM usuarios WHERE rol='director' AND activo=1 ORDER BY nombre"); opts={r['nombre']:r['id'] for r in recipients}; label='Dirección'
         if not opts: tk.Label(self.content,text='No hay destinatarios activos.',bg=THEME['background']).pack(); return
         sv=tk.StringVar(value=next(iter(opts))); tk.Label(form,text=label,bg='white').pack(anchor='w',padx=14,pady=(12,2)); ttk.Combobox(form,textvariable=sv,values=list(opts),state='readonly').pack(fill='x',padx=14)
-        tk.Label(form,text='Asunto',bg='white').pack(anchor='w',padx=14,pady=(10,2)); title=tk.Entry(form); title.pack(fill='x',padx=14)
+        tk.Label(form,text='Asunto',bg='white').pack(anchor='w',padx=14,pady=(10,2)); title=self.entry(form); title.pack(fill='x',padx=14)
         tk.Label(form,text='Mensaje',bg='white').pack(anchor='w',padx=14,pady=(10,2)); body=tk.Text(form,height=6); body.pack(fill='x',padx=14)
         def send():
             ti=title.get().strip(); msg=body.get('1.0','end').strip()
@@ -708,8 +768,8 @@ class App(tk.Tk):
             t.insert('','end',iid=str(r['id']),values=(r['id'],r['usuario'],r['nombre'],r['rol'],r['telefono'] or '','Sí' if r['activo'] else 'No'))
     def add_user(self):
         win=tk.Toplevel(self); win.title('Crear usuario'); win.geometry('430x390'); win.grab_set(); fields=[]
-        for label,secret in [('Nombre completo',False),('Usuario',False),('Contraseña inicial',True),('Teléfono',False)]:
-            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=tk.Entry(win,show='*' if secret else ''); e.pack(fill='x',padx=18); fields.append(e)
+        for label,secret in [('Nombre completo',False),('Usuario',False),('Contraseña inicial',True),('Teléfono',False),('Correo',False)]:
+            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=self.entry(win,show='*' if secret else ''); e.pack(fill='x',padx=18); fields.append(e)
         role=tk.StringVar(value='docente'); ttk.Combobox(win,textvariable=role,values=['director','docente','tutor'],state='readonly').pack(fill='x',padx=18,pady=12)
         def save():
             n,u,p,tel=[x.get().strip() for x in fields]
