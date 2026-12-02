@@ -122,6 +122,20 @@ DDL = [
  FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
  FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
  FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
+"""CREATE TABLE IF NOT EXISTS conductas(
+ id INT AUTO_INCREMENT PRIMARY KEY, alumno_id INT NOT NULL, grupo_id INT NOT NULL, docente_id INT NOT NULL,
+ titulo VARCHAR(160) NOT NULL, gravedad ENUM('Leve','Media','Grave') NOT NULL DEFAULT 'Leve', descripcion TEXT NOT NULL,
+ medida TEXT NULL, fecha DATE NOT NULL, creada_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
+ FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
+ FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
+"""CREATE TABLE IF NOT EXISTS alertas(
+ id INT AUTO_INCREMENT PRIMARY KEY, alumno_id INT NOT NULL, grupo_id INT NOT NULL, docente_id INT NOT NULL,
+ titulo VARCHAR(160) NOT NULL, gravedad ENUM('Leve','Media','Grave') NOT NULL DEFAULT 'Leve', descripcion TEXT NOT NULL,
+ fecha DATE NOT NULL, origen VARCHAR(50) NOT NULL DEFAULT 'Conducta', creada_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
+ FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
+ FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
 """CREATE TABLE IF NOT EXISTS mensajes(
  id INT AUTO_INCREMENT PRIMARY KEY, remitente_id INT NOT NULL, destinatario_id INT NOT NULL,
  tipo ENUM('DIRECTOR_DOCENTE','DOCENTE_DIRECTOR') NOT NULL, titulo VARCHAR(180) NOT NULL,
@@ -240,7 +254,7 @@ class App(tk.Tk):
         self.content=tk.Frame(shell,bg=THEME['background']); self.content.pack(side='left',fill='both',expand=True)
         self.content_host=self.content
         role=self.user['rol']
-        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
+        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
         elif role=='docente': items=[('Pasar lista',self.attendance),('Conductas',lambda:self.incident_form('Conducta')),('Incidencias',lambda:self.incident_form('Incidencia')),('Justificantes',self.justifications_teacher),('Notificaciones recibidas',self.inbox_teacher),('Enviar mensaje al director',self.send_teacher_message)]
         else: items=[('Consulta de alumnos',self.tutor_view)]
         tk.Label(side,text='MENÚ PRINCIPAL',bg=THEME['sidebar'],fg='#B8E6F6',font=('Segoe UI',10,'bold')).pack(anchor='w',padx=17,pady=(22,13))
@@ -411,7 +425,7 @@ class App(tk.Tk):
         old=(query('SELECT * FROM alumnos WHERE id=%s',(sid,)) or [None])[0] if sid else None
         win=tk.Toplevel(self); win.title('Editar alumno' if sid else 'Agregar alumno'); win.geometry('520x650'); win.configure(bg='white'); win.grab_set()
         fields={}
-        specs=[('Nombre completo','nombre'),('Número de lista','numero_lista'),('Matrícula','matricula'),('Fecha nacimiento (AAAA-MM-DD)','fecha_nacimiento'),('Nombre del tutor','tutor_nombre'),('Teléfono del tutor','tutor_telefono'),('Correo del tutor','tutor_correo'),('Domicilio','domicilio')]
+        specs=[('Nombre completo','nombre'),('Nombre del tutor','tutor_nombre'),('Teléfono del tutor','tutor_telefono')]
         for label,key in specs:
             tk.Label(win,text=label,bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
             e=tk.Entry(win,font=('Segoe UI',10)); e.pack(fill='x',padx=18,ipady=5); e.insert(0,str((old or {}).get(key) or '')); fields[key]=e
@@ -422,10 +436,10 @@ class App(tk.Tk):
         obs=tk.Text(win,height=3); obs.pack(fill='x',padx=18); obs.insert('1.0',(old or {}).get('observaciones') or '')
         def save():
             try:
-                name=fields['nombre'].get().strip(); num=int(fields['numero_lista'].get() or 0); g=next(x for x in groups if x['nombre']==gvar.get())
+                name=fields['nombre'].get().strip(); g=next(x for x in groups if x['nombre']==gvar.get()); num=(old or {}).get('numero_lista') or (query('SELECT COALESCE(MAX(numero_lista),0)+1 AS n FROM alumnos WHERE grupo_id=%s',(g['id'],)) or [{'n':1}])[0]['n']
                 if not name: raise ValueError('El nombre es obligatorio.')
                 if query('SELECT id FROM alumnos WHERE grupo_id=%s AND numero_lista=%s AND id<>%s',(g['id'],num,sid or 0)): raise ValueError('Ese número de lista ya existe en el grupo.')
-                vals=(g['id'],num,name,fields['matricula'].get().strip() or None,fields['fecha_nacimiento'].get().strip() or None,fields['tutor_nombre'].get().strip() or None,fields['tutor_telefono'].get().strip() or None,fields['tutor_correo'].get().strip() or None,fields['domicilio'].get().strip() or None,obs.get('1.0','end').strip() or None)
+                vals=(g['id'],num,name,None,None,fields['tutor_nombre'].get().strip() or None,fields['tutor_telefono'].get().strip() or None,None,None,None)
                 if sid: execute('UPDATE alumnos SET grupo_id=%s,numero_lista=%s,nombre=%s,matricula=%s,fecha_nacimiento=%s,tutor_nombre=%s,tutor_telefono=%s,tutor_correo=%s,domicilio=%s,observaciones=%s WHERE id=%s',vals+(sid,))
                 else: execute('INSERT INTO alumnos(grupo_id,numero_lista,nombre,matricula,fecha_nacimiento,tutor_nombre,tutor_telefono,tutor_correo,domicilio,observaciones) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',vals)
                 win.destroy(); self.students()
@@ -480,9 +494,9 @@ class App(tk.Tk):
         for r in query('SELECT g.id,g.nombre,u.nombre docente,(SELECT COUNT(*) FROM alumnos a WHERE a.grupo_id=g.id AND a.activo=1) alumnos,g.activo FROM grupos g LEFT JOIN usuarios u ON u.id=g.docente_id ORDER BY g.nombre'):
             gt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['docente'] or 'Sin asignar',r['alumnos'],'Sí' if r['activo'] else 'No'))
         tk.Label(self.content,text='Docentes',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',12,'bold')).pack(anchor='w',pady=(12,3))
-        dt=self.table(self.content,['ID','Nombre','Usuario','Grupo','Teléfono','Correo','Activo'],[55,180,110,120,110,180,70],7); self.teacher_table=dt
+        dt=self.table(self.content,['ID','Nombre','Usuario','Grupo','Teléfono','Activo'],[55,180,110,120,110,180,70],7); self.teacher_table=dt
         for r in query("SELECT u.id,u.nombre,u.usuario,u.telefono,u.correo,u.activo,g.nombre grupo FROM usuarios u LEFT JOIN grupos g ON g.docente_id=u.id WHERE u.rol='docente' ORDER BY u.nombre"):
-            dt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['usuario'],r['grupo'] or 'Sin grupo',r['telefono'] or '',r['correo'] or '','Sí' if r['activo'] else 'No'))
+            dt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['usuario'],r['grupo'] or 'Sin grupo',r['telefono'] or '','Sí' if r['activo'] else 'No'))
     def add_group(self):
         name=simpledialog.askstring('Nuevo grupo','Nombre del grupo (ej. 1° A):',parent=self)
         if name and name.strip():
@@ -498,7 +512,7 @@ class App(tk.Tk):
     def teacher_form(self,uid=None):
         old=(query('SELECT * FROM usuarios WHERE id=%s',(uid,)) or [None])[0] if uid else None
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre'); win=tk.Toplevel(self); win.title('Datos del docente'); win.geometry('470x470'); win.grab_set(); fields={}
-        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario'),('Teléfono','telefono'),('Correo','correo'),('Dirección','direccion')]:
+        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario'),('Teléfono','telefono'),('Correo','correo')]:
             tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=tk.Entry(win); e.pack(fill='x',padx=18); e.insert(0,(old or {}).get(key) or ''); fields[key]=e
         tk.Label(win,text='Contraseña inicial (dejar vacía para conservar)').pack(anchor='w',padx=18,pady=(9,1)); pw=tk.Entry(win,show='*'); pw.pack(fill='x',padx=18)
         tk.Label(win,text='Grupo asignado').pack(anchor='w',padx=18,pady=(9,1)); current=next((g['nombre'] for g in groups if old and query('SELECT id FROM grupos WHERE id=%s AND docente_id=%s',(g['id'],uid))),groups[0]['nombre'] if groups else ''); gv=tk.StringVar(value=current); ttk.Combobox(win,textvariable=gv,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
@@ -507,13 +521,13 @@ class App(tk.Tk):
                 name=fields['nombre'].get().strip(); user=fields['usuario'].get().strip()
                 if not name or not user: raise ValueError('Nombre y usuario son obligatorios.')
                 if uid:
-                    sql='UPDATE usuarios SET nombre=%s,usuario=%s,telefono=%s,correo=%s,direccion=%s WHERE id=%s'; execute(sql,(name,user,fields['telefono'].get().strip(),fields['correo'].get().strip(),fields['direccion'].get().strip(),uid))
+                    sql='UPDATE usuarios SET nombre=%s,usuario=%s,telefono=%s,correo=%s WHERE id=%s'; execute(sql,(name,user,fields['telefono'].get().strip(),fields['correo'].get().strip(),uid))
                     if pw.get().strip(): execute('UPDATE usuarios SET password_hash=%s WHERE id=%s',(hash_pw(pw.get().strip()),uid))
                     execute('UPDATE grupos SET docente_id=NULL WHERE docente_id=%s',(uid,))
                     if gv.get(): g=next(x for x in groups if x['nombre']==gv.get()); execute('UPDATE grupos SET docente_id=%s WHERE id=%s',(uid,g['id']))
                 else:
                     if not pw.get().strip(): raise ValueError('Define una contraseña inicial.')
-                    new=execute("INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono,correo,direccion) VALUES(%s,%s,%s,'docente',%s,%s,%s)",(name,user,hash_pw(pw.get().strip()),fields['telefono'].get().strip(),fields['correo'].get().strip(),fields['direccion'].get().strip()))
+                    new=execute("INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono,correo) VALUES(%s,%s,%s,'docente',%s,%s)",(name,user,hash_pw(pw.get().strip()),fields['telefono'].get().strip(),fields['correo'].get().strip()))
                     if gv.get(): g=next(x for x in groups if x['nombre']==gv.get()); execute('UPDATE grupos SET docente_id=%s WHERE id=%s',(new,g['id']))
                 win.destroy(); self.groups()
             except Exception as e: messagebox.showerror('Docente',str(e))
@@ -538,7 +552,11 @@ class App(tk.Tk):
             a=opts[sv.get()]; ti=title.get().strip(); de=desc.get('1.0','end').strip()
             if not ti or not de: messagebox.showwarning('Datos','Completa el título y la descripción.'); return
             try:
-                iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,sev.get(),de,measure.get().strip(),today()))
+                if kind=='Conducta':
+                    iid=execute('INSERT INTO conductas(alumno_id,grupo_id,docente_id,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],ti,sev.get(),de,measure.get().strip(),today()))
+                    if sev.get()=='Grave': execute('INSERT INTO alertas(alumno_id,grupo_id,docente_id,titulo,gravedad,descripcion,fecha,origen) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],ti,sev.get(),de,today(),'Conducta'))
+                else:
+                    iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,sev.get(),de,measure.get().strip(),today()))
                 directors=query("SELECT id FROM usuarios WHERE rol='director' AND activo=1")
                 priority='urgente' if sev.get()=='Grave' else 'alta' if sev.get()=='Media' else 'normal'
                 for d in directors: execute('INSERT INTO notificaciones(destinatario_id,emisor_id,tipo,titulo,mensaje,referencia_id,prioridad) VALUES(%s,%s,%s,%s,%s,%s,%s)',(d['id'],self.user['id'],kind.upper(),f'{kind}: {ti}',f"Alumno: {a['nombre']}\nGrupo: {group['nombre']}\nDocente: {self.user['nombre']}\nGravedad: {sev.get()}\n\n{de}\n\nMedida: {measure.get().strip() or 'Sin especificar'}",iid,priority))
@@ -548,8 +566,13 @@ class App(tk.Tk):
     def incidents_admin(self,kind):
         self.heading(kind+' recibidas','Reportes enviados por los docentes. Estos registros también permanecen en su historial correspondiente.')
         t=self.table(self.content,['Fecha','Alumno','Grupo','Docente','Gravedad','Título','Descripción','Medida'],[95,160,90,150,85,150,300,200],16)
-        for r in query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM incidencias i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id WHERE i.tipo=%s ORDER BY i.id DESC LIMIT 400',(kind,)):
+        rows = query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM conductas i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id ORDER BY i.id DESC LIMIT 400') if kind=='Conducta' else query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM incidencias i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id WHERE i.tipo=%s ORDER BY i.id DESC LIMIT 400',(kind,))
+        for r in rows:
             t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or ''))
+    def alerts_admin(self):
+        self.heading("Alertas","Solo alertas automaticas.")
+        t=self.table(self.content,["ID","Titulo","Mensaje"],[60,200,500],16)
+        [t.insert("","end",values=(r["id"],r["titulo"],r["mensaje"])) for r in query("SELECT id,titulo,mensaje FROM notificaciones WHERE destinatario_id=%s AND tipo="+q+"TRES_FALTAS"+q+" ORDER BY id DESC",(self.user["id"],))]
     def justifications_teacher(self):
         self.heading('Justificantes','Registra un justificante para una falta. Dirección revisará y aprobará o rechazará la solicitud.')
         group=self.get_group()
@@ -680,18 +703,18 @@ class App(tk.Tk):
     def users(self):
         self.heading('Usuarios','Administración de cuentas, roles y contraseñas.')
         bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x'); self.btn(bar,'Crear usuario',self.add_user,True).pack(side='left',padx=3); self.btn(bar,'Cambiar contraseña',self.change_password).pack(side='left',padx=3); self.btn(bar,'Desactivar cuenta',self.deactivate_user).pack(side='left',padx=3)
-        t=self.table(self.content,['ID','Usuario','Nombre','Rol','Teléfono','Correo','Activo'],[55,120,200,100,120,200,70],16); self.user_table=t
-        for r in query('SELECT id,usuario,nombre,rol,telefono,correo,activo FROM usuarios ORDER BY rol,nombre'):
-            t.insert('','end',iid=str(r['id']),values=(r['id'],r['usuario'],r['nombre'],r['rol'],r['telefono'] or '',r['correo'] or '','Sí' if r['activo'] else 'No'))
+        t=self.table(self.content,['ID','Usuario','Nombre','Rol','Teléfono','Activo'],[55,120,200,100,120,70],16); self.user_table=t
+        for r in query('SELECT id,usuario,nombre,rol,telefono,activo FROM usuarios ORDER BY rol,nombre'):
+            t.insert('','end',iid=str(r['id']),values=(r['id'],r['usuario'],r['nombre'],r['rol'],r['telefono'] or '','Sí' if r['activo'] else 'No'))
     def add_user(self):
         win=tk.Toplevel(self); win.title('Crear usuario'); win.geometry('430x390'); win.grab_set(); fields=[]
-        for label,secret in [('Nombre completo',False),('Usuario',False),('Contraseña inicial',True),('Teléfono',False),('Correo',False)]:
+        for label,secret in [('Nombre completo',False),('Usuario',False),('Contraseña inicial',True),('Teléfono',False)]:
             tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=tk.Entry(win,show='*' if secret else ''); e.pack(fill='x',padx=18); fields.append(e)
         role=tk.StringVar(value='docente'); ttk.Combobox(win,textvariable=role,values=['director','docente','tutor'],state='readonly').pack(fill='x',padx=18,pady=12)
         def save():
-            n,u,p,tel,email=[x.get().strip() for x in fields]
+            n,u,p,tel=[x.get().strip() for x in fields]
             if not all((n,u,p)): messagebox.showwarning('Datos','Nombre, usuario y contraseña son obligatorios.'); return
-            try: execute('INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono,correo) VALUES(%s,%s,%s,%s,%s,%s)',(n,u,hash_pw(p),role.get(),tel,email)); win.destroy(); self.users()
+            try: execute('INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono) VALUES(%s,%s,%s,%s,%s)',(n,u,hash_pw(p),role.get(),tel)); win.destroy(); self.users()
             except Exception as e: messagebox.showerror('Usuario',str(e))
         self.btn(win,'Crear cuenta',save,True).pack(pady=12)
     def change_password(self):
