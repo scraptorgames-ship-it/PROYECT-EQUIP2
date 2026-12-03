@@ -1,5 +1,4 @@
-'''colaborador faltante: Astrid...
-Codigo coregido por un error en la informacion, todos los colaboradores que no fueron mecionados anteriormente aportaron su parte'''
+'''todos los colaboradores aportaron'''
 from __future__ import annotations
 import os, sys, re, unicodedata, hashlib, hmac, secrets, tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
