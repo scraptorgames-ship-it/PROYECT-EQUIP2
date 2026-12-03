@@ -1,4 +1,7 @@
-'''todos los colaboradores aportaron'''
+'''Corregir incidencias y conductas-Neri y betty, 
+agregar un boton para subir imagenes en los justificantes-frida,
+al dar de alta un alumno pedir nombre de tutor y telefono-astrid,
+'''
 from __future__ import annotations
 import os, sys, re, unicodedata, hashlib, hmac, secrets, tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
