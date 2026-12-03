@@ -693,13 +693,23 @@ class App(tk.Tk):
                 messagebox.showinfo('Carta','Carta compromiso registrada.'); self.commitments()
             except Exception as e: messagebox.showerror('Carta',str(e))
         self.btn(form,'Guardar carta compromiso',save,True).pack(anchor='e',padx=12,pady=8)
+        # --- Botones de Documentación PAEC ---
+tk.Label(self.content, text='Documentación PAEC - Formatos oficiales', bg=THEME['background'], fg=THEME['title'], font=('Segoe UI',13,'bold')).pack(anchor='w', pady=(15,4))
+doc_bar = tk.Frame(self.content, bg=THEME['background']); doc_bar.pack(fill='x')
+
+self.btn(doc_bar, 'Guion de llamada', lambda: self.print_documento_paec('GUION_LLAMADA', opts[sv.get()]['nombre'], opts[sv.get()]['grupo']), True).pack(side='left', padx=3)
+self.btn(doc_bar, 'Carta Compromiso', lambda: self.print_documento_paec('CARTA_COMPROMISO', opts[sv.get()]['nombre'], opts[sv.get()]['grupo']), True).pack(side='left', padx=3)
+self.btn(doc_bar, 'Acuerdo PAEC', lambda: self.print_documento_paec('ACUERDO_PAEC')).pack(side='left', padx=3)
+self.btn(doc_bar, 'Resumen Ejecutivo', lambda: self.print_documento_paec('RESUMEN_EJECUTIVO')).pack(side='left', padx=3)
         t=self.table(self.content,['ID','Fecha','Alumno','Grupo','Título','Motivo','Compromisos','Seguimiento','Estado'],[45,90,150,90,130,180,220,100,110],10); self.commit_table=t
         for r in query('SELECT c.*,a.nombre alumno,g.nombre grupo FROM cartas_compromiso c JOIN alumnos a ON a.id=c.alumno_id JOIN grupos g ON g.id=c.grupo_id ORDER BY c.id DESC LIMIT 300'):
             t.insert('','end',iid=str(r['id']),values=(r['id'],fmtdate(r['fecha']),r['alumno'],r['grupo'],r['titulo'],r['motivo'],r['compromisos'],fmtdate(r['fecha_seguimiento']) if r['fecha_seguimiento'] else '',r['estado']))
         bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x')
         self.btn(bar,'Imprimir / guardar PDF',lambda:self.print_commitment(t)).pack(side='left',padx=3)
         self.btn(bar,'Cambiar estado',lambda:self.change_commitment_state(t)).pack(side='left',padx=3)
+
     def print_commitment(self,t):
+                 
         cid=self.selected_id_from(t)
         if not cid:return
         r=query('SELECT c.*,a.nombre alumno,g.nombre grupo,u.nombre director FROM cartas_compromiso c JOIN alumnos a ON a.id=c.alumno_id JOIN grupos g ON g.id=c.grupo_id JOIN usuarios u ON u.id=c.director_id WHERE c.id=%s',(cid,))[0]
