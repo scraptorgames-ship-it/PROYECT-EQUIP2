@@ -1,10 +1,7 @@
-'''ACTUALIZACIONES PARA LOS SIGUIENTES INTERGRANTES: 
-ASTRID-Centrar las pantallas de docentes y directivos,  agregar el botón de eliminar
-BEATRIZ-Eliminar datos personales de docente,director;Notificaciones del directivo,Separar las conductas de alertas
-FRIDA-Nombres de los alumnos se acomoden por apellido Y recopilar formato de cartas compromiso y documentacion
-NERI-Ajuste de entrys y boton de mostrar contraseña'''
+'''colaborador faltante: Astrid...
+Codigo coregido por un error en la informacion, todos los colaboradores que no fueron mecionados anteriormente aportaron su parte'''
 from __future__ import annotations
-import os, sys, hashlib, hmac, secrets, tkinter as tk
+import os, sys, re, unicodedata, hashlib, hmac, secrets, tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 from datetime import date, datetime
 
@@ -31,7 +28,7 @@ THEME = {
  'entry_bg':'#EAF4FC','entry_fg':'#19324D','entry_border':'#B8CCDA',
  'entry_focus':'#2878B7',
  # Azul medio inspirado en el tono de Facebook, sin usar un nombre de marca.
- 'notifications_bg':'#2F78B7','notifications_fg':'#FFFFFF'
+ 'notifications_bg':"#FFFFFF",'notifications_fg':"#E20000"
 }
 
 def hash_pw(password:str)->str:
@@ -122,20 +119,6 @@ DDL = [
  FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
  FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
  FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
-"""CREATE TABLE IF NOT EXISTS conductas(
- id INT AUTO_INCREMENT PRIMARY KEY, alumno_id INT NOT NULL, grupo_id INT NOT NULL, docente_id INT NOT NULL,
- titulo VARCHAR(160) NOT NULL, gravedad ENUM('Leve','Media','Grave') NOT NULL DEFAULT 'Leve', descripcion TEXT NOT NULL,
- medida TEXT NULL, fecha DATE NOT NULL, creada_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
- FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
- FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
-"""CREATE TABLE IF NOT EXISTS alertas(
- id INT AUTO_INCREMENT PRIMARY KEY, alumno_id INT NOT NULL, grupo_id INT NOT NULL, docente_id INT NOT NULL,
- titulo VARCHAR(160) NOT NULL, gravedad ENUM('Leve','Media','Grave') NOT NULL DEFAULT 'Leve', descripcion TEXT NOT NULL,
- fecha DATE NOT NULL, origen VARCHAR(50) NOT NULL DEFAULT 'Conducta', creada_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(alumno_id) REFERENCES alumnos(id) ON DELETE RESTRICT,
- FOREIGN KEY(grupo_id) REFERENCES grupos(id) ON DELETE RESTRICT,
- FOREIGN KEY(docente_id) REFERENCES usuarios(id) ON DELETE RESTRICT) ENGINE=InnoDB""",
 """CREATE TABLE IF NOT EXISTS mensajes(
  id INT AUTO_INCREMENT PRIMARY KEY, remitente_id INT NOT NULL, destinatario_id INT NOT NULL,
  tipo ENUM('DIRECTOR_DOCENTE','DOCENTE_DIRECTOR') NOT NULL, titulo VARCHAR(180) NOT NULL,
@@ -194,6 +177,60 @@ def initialize_db():
         teacher=next((x['id'] for x in teachers if x['usuario']==f'docente{i}'),None)
         if not g: execute('INSERT INTO grupos(nombre,docente_id) VALUES(%s,%s)',(name,teacher))
         elif teacher and not query('SELECT id FROM grupos WHERE docente_id=%s',(teacher,)): execute('UPDATE grupos SET docente_id=%s WHERE id=%s',(teacher,g[0]['id']))
+    # Retira únicamente los registros ficticios de demostración de la versión anterior.
+    # Los que tengan historial se desactivan para no romper referencias escolares.
+    demo_rows=query('SELECT id,nombre FROM alumnos')
+    for student in demo_rows:
+        if re.fullmatch(r'Alumno\s+\d+\s*-?\s*Grupo\s+\d+',str(student['nombre']).strip(),re.I):
+            sid=student['id']
+            linked=sum(query(f'SELECT COUNT(*) n FROM {table} WHERE alumno_id=%s',(sid,))[0]['n'] for table in ('asistencias','incidencias','cartas_compromiso'))
+            if linked:
+                execute('UPDATE alumnos SET activo=0,numero_lista=%s WHERE id=%s',(-100000000-sid,sid))
+            else:
+                execute('DELETE FROM alumnos WHERE id=%s',(sid,))
+
+def normalize_name_part(value):
+    value = ' '.join(str(value or '').split()).casefold()
+    value = unicodedata.normalize('NFKD', value)
+    return ''.join(ch for ch in value if not unicodedata.combining(ch))
+
+def student_name_sort_key(full_name):
+    """Ordena la columna Nombre: apellido paterno, materno y nombre(s)."""
+    parts = [normalize_name_part(x) for x in str(full_name or '').split() if x.strip()]
+    if not parts:
+        return ('', '', ())
+
+    particles = {'de', 'del', 'la', 'las', 'los', 'san', 'santa'}
+    def surname_end(tokens, start):
+        if start >= len(tokens):
+            return start
+        i = start + 1
+        # Conserva partículas frecuentes en apellidos compuestos (De la Cruz, Del Valle, San Martín).
+        while i < len(tokens) and tokens[i - 1] in particles and i - start < 3:
+            i += 1
+        return i
+
+    paternal_end = surname_end(parts, 0)
+    maternal_end = surname_end(parts, paternal_end)
+    paternal = ' '.join(parts[:paternal_end])
+    maternal = ' '.join(parts[paternal_end:maternal_end])
+    given = tuple(parts[maternal_end:])
+    return (paternal, maternal, given)
+
+def rebuild_student_lists():
+    """Recalcula al iniciar las listas existentes con el orden de apellidos acordado."""
+    for group in query('SELECT id FROM grupos ORDER BY id'):
+        gid=group['id']
+        rows=query('SELECT id,nombre,activo FROM alumnos WHERE grupo_id=%s', (gid,))
+        if not rows:
+            continue
+        executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s',
+                    [(-100000000-row['id'],row['id']) for row in rows])
+        active=[r for r in rows if r['activo']]
+        active.sort(key=lambda r:(student_name_sort_key(r['nombre']),r['id']))
+        if active:
+            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s',
+                        [(i,r['id']) for i,r in enumerate(active,1)])
 
 def today(): return date.today().isoformat()
 def fmtdate(v): return v.strftime('%d/%m/%Y') if hasattr(v,'strftime') else str(v or '')
@@ -212,6 +249,60 @@ class App(tk.Tk):
         s.configure('TCombobox',padding=6)
     def clear(self):
         for w in self.winfo_children(): w.destroy()
+
+    def center_window(self, win, width=None, height=None):
+        """Centra formularios secundarios respecto a la ventana principal."""
+        win.update_idletasks()
+        width = width or win.winfo_width()
+        height = height or win.winfo_height()
+        try:
+            x = self.winfo_rootx() + max(0, (self.winfo_width() - width) // 2)
+            y = self.winfo_rooty() + max(0, (self.winfo_height() - height) // 2)
+        except Exception:
+            x = (win.winfo_screenwidth() - width) // 2
+            y = (win.winfo_screenheight() - height) // 2
+        win.geometry(f'{width}x{height}+{x}+{y}')
+
+    def password_field(self, parent, width=40, show='●'):
+        wrap = tk.Frame(parent, bg='white')
+        wrap.pack(fill='x', padx=18)
+        field = self.entry(wrap, show=show, width=width)
+        field.pack(side='left', fill='x', expand=True, ipady=5)
+        state = {'visible': False}
+        eye = tk.Button(wrap, text='👁', relief='flat', bd=0, cursor='hand2',
+                        bg='white', fg=THEME['title'], font=('Segoe UI', 12))
+        def toggle():
+            state['visible'] = not state['visible']
+            field.configure(show='' if state['visible'] else show)
+            eye.configure(text='🙈' if state['visible'] else '👁')
+        eye.configure(command=toggle)
+        eye.pack(side='left', padx=(6, 0))
+        return field
+
+    def notification_counts(self):
+        uid = self.user['id']
+        messages = query("SELECT COUNT(*) n FROM mensajes WHERE destinatario_id=%s AND tipo='DOCENTE_DIRECTOR' AND leido=0", (uid,))[0]['n']
+        grave = query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0 AND prioridad='urgente'", (uid,))[0]['n']
+        conductas = query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0 AND tipo='CONDUCTA'", (uid,))[0]['n']
+        incidencias = query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0 AND tipo='INCIDENCIA'", (uid,))[0]['n']
+        otras = query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0 AND prioridad<>'urgente' AND tipo NOT IN ('CONDUCTA','INCIDENCIA')", (uid,))[0]['n']
+        return {'Mensajes de docentes': messages, 'Alertas graves': grave,
+                'Conductas': conductas, 'Incidencias': incidencias, 'Otras alertas': otras}
+
+    def refresh_notification_badge(self):
+        if self.user and self.user.get('rol') == 'director' and getattr(self, 'notification_button', None):
+            try:
+                counts = self.notification_counts()
+                total = sum(counts.values())
+                if self.notification_button.winfo_exists():
+                    self.notification_button.configure(text=f'🔔 Notificaciones ({total})')
+                    old_job=getattr(self,'notification_refresh_job',None)
+                    if old_job:
+                        try: self.after_cancel(old_job)
+                        except Exception: pass
+                    self.notification_refresh_job=self.after(12000,self.refresh_notification_badge)
+            except Exception:
+                pass
 
     def btn(self, parent, text, cmd, primary=False, width=None, height=2,
             font_size=11, padx=12, pady=8, color=None):
@@ -243,23 +334,62 @@ class App(tk.Tk):
             highlightbackground=THEME['entry_border'], highlightcolor=THEME['entry_focus']))
         return widget
 
-    def renumber_group_lists(self):
-        """Reinicia la numeración por grupo, sin mezclar listas entre grupos."""
-        for group in query('SELECT id FROM grupos ORDER BY id'):
-            rows = query(
-                'SELECT id FROM alumnos WHERE grupo_id=%s ORDER BY numero_lista, nombre, id',
-                (group['id'],)
-            )
-            if not rows:
+    def remove_demo_students(self, group):
+        """Elimina solo alumnos ficticios con el patrón exacto 'Alumno NN - Grupo N'.
+        No borra registros que tengan historial de asistencia, incidencias o cartas.
+        """
+        if not messagebox.askyesno(
+            'Retirar alumnos de demostración',
+            f'¿Deseas retirar los alumnos ficticios de {group["nombre"]}?\\n\\n'
+            'Solo se buscarán nombres con el formato exacto «Alumno 01 - Grupo 1». '
+            'Los alumnos con historial escolar se conservarán.'
+        ):
+            return
+        candidates = query(
+            'SELECT id,nombre FROM alumnos WHERE grupo_id=%s',
+            (group['id'],)
+        )
+        demo = []
+        for row in candidates:
+            if re.fullmatch(r'Alumno\\s+\\d+\\s*-\\s*Grupo\\s+\\d+', str(row['nombre']).strip(), re.I):
+                demo.append(row)
+        removed = 0
+        protected = 0
+        for student in demo:
+            sid = student['id']
+            linked = 0
+            for table in ('asistencias', 'incidencias', 'cartas_compromiso'):
+                linked += query(f'SELECT COUNT(*) n FROM {table} WHERE alumno_id=%s', (sid,))[0]['n']
+            if linked:
+                protected += 1
                 continue
-            # Primero se usan valores temporales únicos para evitar colisiones
-            # con la restricción UNIQUE(grupo_id, numero_lista).
-            temporary = [(-100000000 - row['id'], row['id']) for row in rows]
-            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s', temporary)
-            final_numbers = [(number, row['id']) for number, row in enumerate(rows, start=1)]
-            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s', final_numbers)
+            execute('DELETE FROM alumnos WHERE id=%s', (sid,))
+            removed += 1
+        self.students()
+        messagebox.showinfo(
+            'Limpieza de alumnos de prueba',
+            f'Alumnos ficticios eliminados: {removed}.\\n'
+            f'Alumnos conservados por tener historial: {protected}.\\n\\n'
+            'Los números de lista de los demás alumnos no se modificaron.'
+        )
 
-        
+    def renumber_group_lists(self, group_id=None):
+        """Lista independiente por grupo, ordenada por paterno, materno y nombres."""
+        groups = [{'id': group_id}] if group_id else query('SELECT id FROM grupos ORDER BY id')
+        for group in groups:
+            gid = group['id']
+            all_rows = query('SELECT id,numero_lista FROM alumnos WHERE grupo_id=%s', (gid,))
+            if not all_rows:
+                continue
+            # Apartar todos los números para evitar colisiones con UNIQUE(grupo_id, numero_lista).
+            executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s',
+                        [(-100000000 - row['id'], row['id']) for row in all_rows])
+            active = query('SELECT id,nombre FROM alumnos WHERE grupo_id=%s AND activo=1', (gid,))
+            active.sort(key=lambda row: (student_name_sort_key(row['nombre']), row['id']))
+            if active:
+                executemany('UPDATE alumnos SET numero_lista=%s WHERE id=%s',
+                            [(number, row['id']) for number, row in enumerate(active, start=1)])
+
     def login(self):
         self.user=None; self.clear(); base=tk.Frame(self,bg=THEME['login_white']); base.pack(fill='both',expand=True)
         left=tk.Frame(base,bg=THEME['login_blue']); left.place(relx=0,rely=0,relwidth=.5,relheight=1)
@@ -279,13 +409,21 @@ class App(tk.Tk):
         self.user_entry=self.entry(form,font=('Segoe UI',12),width=50,bg='#47718B',fg='#F3F5F5',
                                    insertbackground='#FFFFFF'); self.user_entry.pack(ipady=9,pady=(5,18))
         tk.Label(form,text='Ingresa Tu Contraseña:',bg='white',fg=THEME['title'],font=('Segoe UI',20,'bold')).pack(anchor='center')
-        self.pass_entry=self.entry(form,font=('Segoe UI',12),show='●',width=40,bg='#47718B',fg='#F3F5F5',
-                                   insertbackground='#FFFFFF'); self.pass_entry.pack(ipady=9,pady=(5,22))
+        pass_wrap=tk.Frame(form,bg='white'); pass_wrap.pack(anchor='center',pady=(5,22))
+        self.pass_entry=self.entry(pass_wrap,font=('Segoe UI',12),show='●',width=45,bg='#47718B',fg='#F3F5F5',
+                                   insertbackground='#FFFFFF'); self.pass_entry.pack(side='left',ipady=9)
+        self.login_eye=tk.Button(pass_wrap,text='👁',command=lambda:self.toggle_login_password(),relief='flat',bd=0,
+                                 bg='white',fg=THEME['title'],font=('Segoe UI',12),cursor='hand2'); self.login_eye.pack(side='left',padx=6)
         tk.Label(form,text='',bg='white',fg=THEME['title'],font=('Segoe UI',11,'bold')).pack(anchor='center')
 
         self.btn(form,'Iniciar sesión',self.do_login,True, width=40).pack(ipady=.5)
         tk.Label(form,text='Acceso autorizado para personal y tutores',bg='white',fg='#94A3B8',font=('Segoe UI',9)).pack(anchor='center',pady=22)
         self.pass_entry.bind('<Return>',lambda e:self.do_login()); self.user_entry.focus_set()
+    def toggle_login_password(self):
+        visible = self.pass_entry.cget('show') == '●'
+        self.pass_entry.configure(show='' if visible else '●')
+        self.login_eye.configure(text='🙈' if visible else '👁')
+
     def do_login(self):
         u=self.user_entry.get().strip(); pw=self.pass_entry.get()
         if not u or not pw: messagebox.showwarning('Datos','Escribe usuario y contraseña.'); return
@@ -298,21 +436,74 @@ class App(tk.Tk):
         self.clear(); top=tk.Frame(self,bg=THEME['header'],height=62); top.pack(fill='x'); top.pack_propagate(False)
         tk.Label(top,text=APP_TITLE,bg=THEME['header'],fg='white',font=('Segoe UI',12,'bold')).pack(side='left',padx=22)
         tk.Label(top,text=f"{self.user['nombre']}  |  {self.user['rol'].upper()}",bg=THEME['header'],fg='#DCE8EF',font=('Segoe UI',10)).pack(side='right',padx=15)
-        self.btn(top,'Cerrar sesión',self.login).pack(side='right',padx=18,pady=12)
+        self.notification_button = None
+        if self.user['rol'] == 'director':
+            self.notification_button = self.btn(top,'🔔 Notificaciones (0)',self.notifications_center,
+                                                 color=(THEME['notifications_bg'],THEME['notifications_fg'],THEME['sidebar_hover']))
+            self.notification_button.pack(side='right',padx=5,pady=12)
+        self.btn(top,'Cerrar sesión',self.login).pack(side='right',padx=12,pady=12)
         shell=tk.Frame(self,bg=THEME['background']); shell.pack(fill='both',expand=True,padx=14,pady=14)
         side=tk.Frame(shell,bg=THEME['sidebar'],width=225); side.pack(side='left',fill='y',padx=(0,14)); side.pack_propagate(False)
         self.content=tk.Frame(shell,bg=THEME['background']); self.content.pack(side='left',fill='both',expand=True)
         self.content_host=self.content
         role=self.user['rol']
-        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
+        if role=='director':
+            items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),
+                   ('Alertas graves',lambda:self.notifications_view('Alertas graves')),
+                   ('Conductas recibidas',lambda:self.incidents_admin('Conducta')),
+                   ('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),
+                   ('Otras alertas',lambda:self.notifications_view('Otras alertas')),
+                   ('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),
+                   ('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
         elif role=='docente': items=[('Pasar lista',self.attendance),('Conductas',lambda:self.incident_form('Conducta')),('Incidencias',lambda:self.incident_form('Incidencia')),('Justificantes',self.justifications_teacher),('Notificaciones recibidas',self.inbox_teacher),('Enviar mensaje al director',self.send_teacher_message)]
         else: items=[('Consulta de alumnos',self.tutor_view)]
         tk.Label(side,text='MENÚ PRINCIPAL',bg=THEME['sidebar'],fg='#B8E6F6',font=('Segoe UI',10,'bold')).pack(anchor='w',padx=17,pady=(22,13))
         for label,fn in items:
             b=tk.Button(side,text=label,command=fn,bg=THEME['sidebar'],fg='white',activebackground=THEME['sidebar_hover'],activeforeground='white',relief='flat',bd=0,anchor='w',padx=17,pady=11,font=('Segoe UI',9,'bold'),cursor='hand2'); b.pack(fill='x',padx=7,pady=2)
-        if role=='director': self.summary()
+        if role=='director':
+            self.summary(); self.refresh_notification_badge()
         elif role=='docente': self.attendance()
         else: self.tutor_view()
+
+    def notifications_center(self, start_category='Alertas graves'):
+        """Centro rápido con cinco categorías independientes para dirección."""
+        win=tk.Toplevel(self); win.title('Centro de notificaciones'); self.center_window(win,980,620); win.configure(bg=THEME['background']); win.transient(self); win.grab_set()
+        tk.Label(win,text='Centro de notificaciones',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',19,'bold')).pack(anchor='w',padx=18,pady=(14,8))
+        bar=tk.Frame(win,bg=THEME['background']); bar.pack(fill='x',padx=14)
+        holder=tk.Frame(win,bg=THEME['background']); holder.pack(fill='both',expand=True,padx=14,pady=10)
+        current={'category':'Alertas graves'}
+        tree=self.table(holder,['ID','Fecha','Remitente','Asunto','Mensaje','Estado'],[55,135,150,190,330,80],17)
+        def load(category):
+            current['category']=category
+            for iid in tree.get_children(): tree.delete(iid)
+            if category=='Mensajes de docentes':
+                rows=query("SELECT m.id,m.creado_en,u.nombre remitente,m.titulo,m.mensaje,m.leido FROM mensajes m JOIN usuarios u ON u.id=m.remitente_id WHERE m.destinatario_id=%s AND m.tipo='DOCENTE_DIRECTOR' ORDER BY m.leido,m.creado_en DESC LIMIT 300",(self.user['id'],))
+                for r in rows: tree.insert('','end',iid=f"M{r['id']}",values=(r['id'],r['creado_en'],r['remitente'],r['titulo'],r['mensaje'],'Leído' if r['leido'] else 'Nuevo'))
+            else:
+                where={
+                    'Alertas graves':"prioridad='urgente'",
+                    'Conductas':"tipo='CONDUCTA'",
+                    'Incidencias':"tipo='INCIDENCIA'",
+                    'Otras alertas':"prioridad<>'urgente' AND tipo NOT IN ('CONDUCTA','INCIDENCIA')"
+                }[category]
+                rows=query(f"SELECT n.*,COALESCE(u.nombre,'Sistema') remitente FROM notificaciones n LEFT JOIN usuarios u ON u.id=n.emisor_id WHERE n.destinatario_id=%s AND {where} ORDER BY n.leida,n.creada_en DESC LIMIT 300",(self.user['id'],))
+                for r in rows: tree.insert('','end',iid=f"N{r['id']}",values=(r['id'],r['creada_en'],r['remitente'],r['titulo'],r['mensaje'],'Leída' if r['leida'] else 'Nueva'))
+        cats=['Mensajes de docentes','Alertas graves','Conductas','Incidencias','Otras alertas']
+        for category in cats:
+            self.btn(bar,category,lambda c=category:load(c),color=(THEME['notifications_bg'],'#FFFFFF',THEME['sidebar_hover']) if category=='Alertas graves' else None).pack(side='left',padx=2,pady=4)
+        def mark_read():
+            selected=tree.selection()
+            if not selected: messagebox.showwarning('Selecciona','Selecciona una notificación.'); return
+            iid=selected[0]
+            if iid.startswith('M'): execute('UPDATE mensajes SET leido=1 WHERE id=%s AND destinatario_id=%s',(int(iid[1:]),self.user['id']))
+            else: execute('UPDATE notificaciones SET leida=1 WHERE id=%s AND destinatario_id=%s',(int(iid[1:]),self.user['id']))
+            load(current['category']); self.refresh_notification_badge()
+        self.btn(win,'Marcar seleccionada como leída',mark_read,True).pack(anchor='e',padx=18,pady=(0,14))
+        load(start_category if start_category in cats else 'Alertas graves')
+
+    def notifications_view(self, category):
+        self.notifications_center(category)
+
     def heading(self,title,subtitle=''):
         # Siempre reconstruir la vista desde el contenedor principal.
         # Evita que al cambiar de sección se aniden Canvas y aparezcan
@@ -358,10 +549,13 @@ class App(tk.Tk):
             self.card(row,'Faltas',vals[1],THEME['card_absence_bg'],THEME['card_absence_fg'])
             self.card(row,'Retardos',vals[2],THEME['card_late_bg'],THEME['card_late_fg'])
             self.card(row,'Alumnos activos',query('SELECT COUNT(*) n FROM alumnos WHERE activo=1')[0]['n'],THEME['card_neutral_bg'],THEME['card_neutral_fg'])
-            pending_notifications=query("SELECT COUNT(*) n FROM notificaciones WHERE destinatario_id=%s AND leida=0",(self.user['id'],))[0]['n']
-            pending_messages=query("SELECT COUNT(*) n FROM mensajes WHERE destinatario_id=%s AND tipo='DOCENTE_DIRECTOR' AND leido=0",(self.user['id'],))[0]['n']
-            self.card(row, 'Notificaciones pendientes', pending_notifications+pending_messages,
-                      THEME['notifications_bg'], THEME['notifications_fg'])
+            tk.Label(self.content,text='Notificaciones pendientes por categoría',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(12,3))
+            notification_row=tk.Frame(self.content,bg=THEME['background']); notification_row.pack(fill='x')
+            counts=self.notification_counts()
+            for label in ('Mensajes de docentes','Alertas graves','Conductas','Incidencias','Otras alertas'):
+                color_bg=THEME['notifications_bg'] if label=='Alertas graves' else THEME['card_neutral_bg']
+                color_fg=THEME['notifications_fg'] if label=='Alertas graves' else THEME['card_neutral_fg']
+                self.card(notification_row,label,counts[label],color_bg,color_fg)
             tk.Label(self.content,text='Resumen por grupo',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(15,5))
             t=self.table(self.content,['Grupo','Alumnos','Presentes','Faltas','Justificadas','Pendientes','Retardos'],[130,90,95,80,105,100,90],9)
             rows=query("""SELECT g.id,g.nombre,COUNT(DISTINCT a.id) alumnos,
@@ -374,11 +568,11 @@ class App(tk.Tk):
               LEFT JOIN justificantes j ON j.asistencia_id=s.id WHERE g.activo=1 GROUP BY g.id,g.nombre ORDER BY g.nombre""",(today(),))
             for r in rows: t.insert('','end',values=(r['nombre'],r['alumnos'],r['presentes'] or 0,r['faltas'] or 0,r['justificadas'] or 0,r['pendientes'] or 0,r['retardos'] or 0))
             tk.Label(self.content,text='Seguimiento de alumnos',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(12,4))
-            detail=self.table(self.content,['Alumno','Grupo','Matrícula','Tutor','Teléfono','Estado'],[220,100,100,160,120,90],8)
-            for r in query("""SELECT a.nombre,g.nombre grupo,a.matricula,a.tutor_nombre,a.tutor_telefono,s.estado
+            detail=self.table(self.content,['Alumno','Grupo','Estado'],[300,140,110],8)
+            for r in query("""SELECT a.nombre,g.nombre grupo,s.estado
               FROM asistencias s JOIN alumnos a ON a.id=s.alumno_id JOIN grupos g ON g.id=a.grupo_id
               WHERE s.fecha=%s AND s.estado IN ('Falta','Retardo') ORDER BY g.nombre,a.nombre""",(today(),)):
-                detail.insert('','end',values=(r['nombre'],r['grupo'],r['matricula'] or '',r['tutor_nombre'] or '',r['tutor_telefono'] or '',r['estado']))
+                detail.insert('','end',values=(r['nombre'],r['grupo'],r['estado']))
             follow=self.table(self.content,['Alumno','Grupo','Faltas no justificadas','Justificantes pendientes'],[250,130,160,180],7)
             for r in query("""SELECT a.nombre,g.nombre grupo,
               SUM(s.estado='Falta' AND (j.id IS NULL OR j.estado<>'Aprobado')) faltas,
@@ -433,129 +627,157 @@ class App(tk.Tk):
                 if not exists: execute("INSERT INTO notificaciones(destinatario_id,tipo,titulo,mensaje,referencia_id,prioridad) VALUES(%s,'TRES_FALTAS',%s,%s,%s,'alta')",(d['id'],'Alerta: tres faltas no justificadas',f"{a['nombre']} ({a['grupo']}) acumula {a['total']} faltas sin justificar.",a['id']))
     def students(self):
         self.heading('Alumnos','Alta, edición individual e importación masiva desde Excel.')
-        # Una sola barra vertical para recorrer los seis grupos; cada tabla
-        # conserva su propia barra interna para desplazarse entre sus alumnos.
         outer=self.content
         canvas=tk.Canvas(outer,bg=THEME['background'],highlightthickness=0)
         page_scroll=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview)
-        canvas.configure(yscrollcommand=page_scroll.set)
-        page_scroll.pack(side='right',fill='y')
-        canvas.pack(side='left',fill='both',expand=True)
-        page=tk.Frame(canvas,bg=THEME['background'])
-        window=canvas.create_window((0,0),window=page,anchor='nw')
+        canvas.configure(yscrollcommand=page_scroll.set); page_scroll.pack(side='right',fill='y'); canvas.pack(side='left',fill='both',expand=True)
+        page=tk.Frame(canvas,bg=THEME['background']); window=canvas.create_window((0,0),window=page,anchor='nw')
         page.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
         def wheel(e):
             if canvas.winfo_exists(): canvas.yview_scroll(int(-e.delta/120),'units')
-        canvas.bind_all('<MouseWheel>',wheel)
-        canvas.bind('<Destroy>',lambda e:canvas.unbind_all('<MouseWheel>'))
+        canvas.bind_all('<MouseWheel>',wheel); canvas.bind('<Destroy>',lambda e:canvas.unbind_all('<MouseWheel>'))
         self.content=page
-        self.renumber_group_lists()
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre')
         for g in groups:
             tk.Label(self.content,text='Grupo '+g['nombre'],bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=8)
             bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x')
             self.btn(bar,'Agregar alumno',lambda group=g:self.student_form(grupo_id=group['id']),True).pack(side='left',padx=3)
-            t=self.table(self.content,['ID','N.º','Alumno','Grupo','Matrícula','Tutor','Teléfono','Activo'],[55,55,210,100,100,180,110,70],6)
+            t=self.table(self.content,['ID','N.º','Alumno','Grupo','Activo'],[55,55,320,130,75],7)
             t.master.pack_configure(expand=False)
             def edit(tree=t):
                 ids=tree.selection()
-                if not ids:
-                    messagebox.showwarning('Selecciona','Selecciona un alumno de esta tabla.'); return
+                if not ids: messagebox.showwarning('Selecciona','Selecciona un alumno de esta tabla.'); return
                 self.student_form(int(ids[0]))
+            def delete(tree=t, group=g):
+                ids=tree.selection()
+                if not ids: messagebox.showwarning('Selecciona','Selecciona únicamente al alumno que deseas eliminar.'); return
+                sid=int(ids[0])
+                if not messagebox.askyesno('Eliminar alumno','¿Deseas eliminar únicamente al alumno seleccionado? Sus registros históricos se conservarán.'):
+                    return
+                try:
+                    execute('UPDATE alumnos SET activo=0,numero_lista=%s WHERE id=%s AND grupo_id=%s',(-100000000-sid,sid,group['id']))
+                    self.renumber_group_lists(group['id']); self.students()
+                except Exception as e: messagebox.showerror('Alumno',str(e))
             self.btn(bar,'Editar alumno',edit).pack(side='left',padx=3)
+            self.btn(bar,'Eliminar alumno',delete,color=(THEME['danger'],'#FFFFFF','#922018')).pack(side='left',padx=3)
             self.btn(bar,'Importar Excel',lambda group=g:self.import_excel(group)).pack(side='left',padx=3)
-            for r in query('SELECT a.*,g.nombre grupo FROM alumnos a JOIN grupos g ON g.id=a.grupo_id WHERE a.grupo_id=%s ORDER BY a.numero_lista,a.nombre',(g['id'],)):
-                t.insert('','end',iid=str(r['id']),values=(r['id'],r['numero_lista'],r['nombre'],r['grupo'],r.get('matricula') or '',r.get('tutor_nombre') or '',r.get('tutor_telefono') or '','Sí' if r['activo'] else 'No'))
+            for r in query('SELECT a.*,g.nombre grupo FROM alumnos a JOIN grupos g ON g.id=a.grupo_id WHERE a.grupo_id=%s AND a.activo=1 ORDER BY a.numero_lista',(g['id'],)):
+                t.insert('','end',iid=str(r['id']),values=(r['id'],r['numero_lista'],r['nombre'],r['grupo'],'Sí'))
+
     def selected_id(self,attr):
         t=getattr(self,attr,None)
         if not t or not t.selection(): messagebox.showwarning('Selecciona','Selecciona un registro de la tabla.'); return None
         return int(t.selection()[0])
     def deactivate_student(self):
         sid=self.selected_id('student_table')
-        if sid and messagebox.askyesno('Confirmar','¿Deseas desactivar este alumno?'): execute('UPDATE alumnos SET activo=0 WHERE id=%s',(sid,)); self.students()
+        if sid and messagebox.askyesno('Confirmar','¿Deseas eliminar únicamente este alumno?'):
+            row=query('SELECT grupo_id FROM alumnos WHERE id=%s',(sid,))
+            if row:
+                execute('UPDATE alumnos SET activo=0,numero_lista=%s WHERE id=%s',(-100000000-sid,sid))
+                self.renumber_group_lists(row[0]['grupo_id']); self.students()
+
     def edit_selected_student(self):
         sid=self.selected_id('student_table')
         if sid: self.student_form(sid)
+
     def student_form(self,sid=None,grupo_id=None):
-        self.renumber_group_lists()
         groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre')
         if not groups: messagebox.showwarning('Grupos','Primero registra un grupo.'); return
         old=(query('SELECT * FROM alumnos WHERE id=%s',(sid,)) or [None])[0] if sid else None
-        win=tk.Toplevel(self); win.title('Editar alumno' if sid else 'Agregar alumno'); win.geometry('520x650'); win.configure(bg='white'); win.grab_set()
-        fields={}
-        specs=[('Nombre completo','nombre'),('Nombre del tutor','tutor_nombre'),('Teléfono del tutor','tutor_telefono')]
+        win=tk.Toplevel(self); win.title('Editar alumno' if sid else 'Agregar alumno'); win.configure(bg='white'); win.transient(self)
+        self.center_window(win,520,390); win.grab_set(); fields={}
+        specs=[('Nombre completo (apellido paterno, materno y nombre[s])','nombre')]
         for label,key in specs:
-            tk.Label(win,text=label,bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
+            tk.Label(win,text=label,bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(12,2))
             e=self.entry(win,font=('Segoe UI',10)); e.pack(fill='x',padx=18,ipady=5); e.insert(0,str((old or {}).get(key) or '')); fields[key]=e
-        tk.Label(win,text='Grupo',bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
-        gvar=tk.StringVar(value=next((g['nombre'] for g in groups if old and g['id']==old['grupo_id']),next((g['nombre'] for g in groups if g['id']==grupo_id),groups[0]['nombre'])))
-        ttk.Combobox(win,textvariable=gvar,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
-        tk.Label(win,text='Observaciones',bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(9,1))
+        tk.Label(win,text='Grupo',bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(12,2))
+        default_group=next((g['nombre'] for g in groups if old and g['id']==old['grupo_id']),next((g['nombre'] for g in groups if g['id']==grupo_id),groups[0]['nombre']))
+        gvar=tk.StringVar(value=default_group); ttk.Combobox(win,textvariable=gvar,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
+        tk.Label(win,text='Observaciones',bg='white',fg=THEME['title'],font=('Segoe UI',9,'bold')).pack(anchor='w',padx=18,pady=(12,2))
         obs=tk.Text(win,height=3); obs.pack(fill='x',padx=18); obs.insert('1.0',(old or {}).get('observaciones') or '')
         def save():
             try:
-                name=fields['nombre'].get().strip(); g=next(x for x in groups if x['nombre']==gvar.get()); num=(old or {}).get('numero_lista') or (query('SELECT COALESCE(MAX(numero_lista),0)+1 AS n FROM alumnos WHERE grupo_id=%s',(g['id'],)) or [{'n':1}])[0]['n']
-                if not name: raise ValueError('El nombre es obligatorio.')
-                if query('SELECT id FROM alumnos WHERE grupo_id=%s AND numero_lista=%s AND id<>%s',(g['id'],num,sid or 0)): raise ValueError('Ese número de lista ya existe en el grupo.')
-                vals=(g['id'],num,name,None,None,fields['tutor_nombre'].get().strip() or None,fields['tutor_telefono'].get().strip() or None,None,None,None)
-                if sid: execute('UPDATE alumnos SET grupo_id=%s,numero_lista=%s,nombre=%s,matricula=%s,fecha_nacimiento=%s,tutor_nombre=%s,tutor_telefono=%s,tutor_correo=%s,domicilio=%s,observaciones=%s WHERE id=%s',vals+(sid,))
-                else: execute('INSERT INTO alumnos(grupo_id,numero_lista,nombre,matricula,fecha_nacimiento,tutor_nombre,tutor_telefono,tutor_correo,domicilio,observaciones) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',vals)
+                name=fields['nombre'].get().strip(); g=next(x for x in groups if x['nombre']==gvar.get())
+                if not name: raise ValueError('El nombre es obligatorio. Escríbelo como apellido paterno, apellido materno y nombre(s).')
+                observations=obs.get('1.0','end').strip() or None
+                if sid:
+                    old_group=old['grupo_id']
+                    execute('UPDATE alumnos SET grupo_id=%s,numero_lista=%s,nombre=%s,observaciones=%s WHERE id=%s',
+                            (g['id'],-100000000-sid,name,observations,sid))
+                    self.renumber_group_lists(old_group)
+                    if g['id']!=old_group: self.renumber_group_lists(g['id'])
+                else:
+                    temp=query('SELECT LEAST(COALESCE(MIN(numero_lista),0),0)-1 n FROM alumnos WHERE grupo_id=%s',(g['id'],))[0]['n']
+                    execute('INSERT INTO alumnos(grupo_id,numero_lista,nombre,observaciones) VALUES(%s,%s,%s,%s)',(g['id'],temp,name,observations))
+                    self.renumber_group_lists(g['id'])
                 win.destroy(); self.students()
             except Exception as e: messagebox.showerror('Alumno',str(e))
         self.btn(win,'Guardar alumno',save,True).pack(pady=15)
+
     def import_excel(self, group=None):
         path=filedialog.askopenfilename(filetypes=[('Libro de Excel','*.xlsx')])
         if not path:return
         try:
             from openpyxl import load_workbook
             ws=load_workbook(path,data_only=True,read_only=True).active
-            headers=[str(c or '').strip().lower() for c in next(ws.iter_rows(min_row=1,max_row=1,values_only=True))]
-            required={'nombre','grupo'}
-            if not required.issubset(set(headers)): raise ValueError('El Excel debe tener encabezados: nombre y grupo. Opcionales: numero_lista, matricula, tutor_nombre, tutor_telefono, tutor_correo, domicilio.')
-            idx={h:i for i,h in enumerate(headers)}; groups={r['nombre'].strip().lower():r['id'] for r in query('SELECT id,nombre FROM grupos WHERE activo=1')}
-            prepared=[]; errors=[]; seen=set(); nextnum={g['id']:query('SELECT COALESCE(MAX(numero_lista),0)+1 n FROM alumnos WHERE grupo_id=%s',(g['id'],))[0]['n'] for g in query('SELECT id FROM grupos WHERE activo=1')}
+            first=next(ws.iter_rows(min_row=1,max_row=1,values_only=True),None)
+            if not first: raise ValueError('El archivo está vacío.')
+            headers=[str(c or '').strip().lower() for c in first]
+            if 'nombre' not in headers: raise ValueError('El Excel debe tener una sola columna obligatoria llamada "Nombre". El nombre completo debe escribirse: apellido paterno, apellido materno y nombre(s).')
+            idx={h:i for i,h in enumerate(headers)}
+            if group is None and 'grupo' not in idx: raise ValueError('Agrega la columna "grupo" cuando importes para varios grupos.')
+            groups={r['nombre'].strip().lower():r['id'] for r in query('SELECT id,nombre FROM grupos WHERE activo=1')}
+            prepared=[]; errors=[]; seen=set(); existing_cache={}
             for line,row in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
                 if not row or not any(v is not None and str(v).strip() for v in row): continue
                 get=lambda k: row[idx[k]] if k in idx and idx[k]<len(row) else None
-                name=str(get('nombre') or '').strip(); gn=str(get('grupo') or '').strip().lower()
+                name=str(get('nombre') or '').strip()
                 if not name: errors.append(f'Fila {line}: falta nombre.'); continue
-                if gn not in groups: errors.append(f'Fila {line}: grupo no registrado ({get("grupo")}).'); continue
-                gid=groups[gn]; number=get('numero_lista')
-                if group and gid!=group['id']: errors.append(f'Fila {line}: el grupo no corresponde a esta tabla.'); continue
-                try: number=int(number) if number not in (None,'') else int(nextnum[gid])
-                except Exception: errors.append(f'Fila {line}: numero_lista debe ser numérico.'); continue
-                key=(gid,number)
-                if key in seen or query('SELECT id FROM alumnos WHERE grupo_id=%s AND numero_lista=%s',(gid,number)): errors.append(f'Fila {line}: número de lista {number} duplicado en el grupo.'); continue
-                seen.add(key); nextnum[gid]=max(nextnum[gid],number+1)
-                prepared.append((gid,number,name,str(get('matricula') or '').strip() or None,str(get('tutor_nombre') or '').strip() or None,str(get('tutor_telefono') or '').strip() or None,str(get('tutor_correo') or '').strip() or None,str(get('domicilio') or '').strip() or None))
-            if not prepared: raise ValueError('No hay filas válidas para importar.\n'+'\n'.join(errors[:15]))
-            preview=tk.Toplevel(self); preview.title('Vista previa de importación'); preview.geometry('850x560'); preview.grab_set()
-            tk.Label(preview,text=f'Registros válidos: {len(prepared)}   |   Filas con errores: {len(errors)}',font=('Segoe UI',12,'bold')).pack(anchor='w',padx=12,pady=10)
-            t=self.table(preview,['Grupo ID','N.º','Nombre','Matrícula','Tutor','Teléfono'],[80,55,230,100,170,110],12)
-            for r in prepared[:300]: t.insert('','end',values=r[:6])
-            if errors:
-                box=tk.Text(preview,height=5); box.pack(fill='x',padx=12); box.insert('1.0','\n'.join(errors[:30])); box.configure(state='disabled')
-            def confirm():
-                try:
-                    count=executemany('INSERT INTO alumnos(grupo_id,numero_lista,nombre,matricula,tutor_nombre,tutor_telefono,tutor_correo,domicilio) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',prepared)
-                    preview.destroy(); messagebox.showinfo('Importación',f'Importación terminada. Registros procesados: {count}. Filas omitidas: {len(errors)}.'); self.students()
-                except Exception as e: messagebox.showerror('Importación',str(e))
-            self.btn(preview,'Confirmar importación',confirm,True).pack(anchor='e',padx=12,pady=10)
+                if group:
+                    gid=group['id']
+                    excel_group=str(get('grupo') or '').strip().lower() if 'grupo' in idx else ''
+                    if excel_group and (excel_group not in groups or groups[excel_group]!=gid):
+                        errors.append(f'Fila {line}: el grupo indicado no corresponde a {group["nombre"]}.'); continue
+                else:
+                    gn=str(get('grupo') or '').strip().lower()
+                    if gn not in groups: errors.append(f'Fila {line}: grupo no registrado ({get("grupo")}).'); continue
+                    gid=groups[gn]
+                key=(gid,normalize_name_part(name))
+                if key in seen: errors.append(f'Fila {line}: nombre repetido dentro del archivo ({name}).'); continue
+                if gid not in existing_cache:
+                    existing_cache[gid]={normalize_name_part(x['nombre']) for x in query('SELECT nombre FROM alumnos WHERE grupo_id=%s AND activo=1',(gid,))}
+                if key[1] in existing_cache[gid]: errors.append(f'Fila {line}: el alumno ya existe en el grupo ({name}).'); continue
+                seen.add(key)
+                prepared.append((gid,name))
+            if not prepared: raise ValueError('No hay alumnos nuevos para importar.\n'+'\n'.join(errors[:15]))
+            target_name=group['nombre'] if group else 'los grupos seleccionados'
+            if not messagebox.askyesno('Confirmar importación',f'Se agregarán {len(prepared)} alumnos a {target_name}.\n\nLos registros existentes no se modificarán. ¿Continuar?'):
+                return
+            try:
+                # Inserta con números temporales únicos; después reconstruye la lista alfabética.
+                for gid,name in prepared:
+                    temp=query('SELECT LEAST(COALESCE(MIN(numero_lista),0),0)-1 n FROM alumnos WHERE grupo_id=%s',(gid,))[0]['n']
+                    execute('INSERT INTO alumnos(grupo_id,numero_lista,nombre) VALUES(%s,%s,%s)',(gid,temp,name))
+                for gid in sorted({r[0] for r in prepared}): self.renumber_group_lists(gid)
+                messagebox.showinfo('Importación',f'Importación terminada. Alumnos agregados: {len(prepared)}. Filas omitidas: {len(errors)}.'+ (('\n\n'+'\n'.join(errors[:12])) if errors else ''))
+                self.students()
+            except Exception as e: messagebox.showerror('Importación',str(e))
         except ImportError: messagebox.showerror('Excel','Falta openpyxl. Instálalo con: py -m pip install openpyxl')
         except Exception as e: messagebox.showerror('Excel',str(e))
+
     def groups(self):
         self.heading('Docentes y grupos','Administra los grupos y edita la información general de cada docente.')
         bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x')
-        self.btn(bar,'Nuevo grupo',self.add_group,True).pack(side='left',padx=3); self.btn(bar,'Editar grupo',self.edit_group).pack(side='left',padx=3); self.btn(bar,'Editar docente seleccionado',self.edit_teacher).pack(side='left',padx=3); self.btn(bar,'Nuevo docente',self.add_teacher).pack(side='left',padx=3)
+        self.btn(bar,'Nuevo grupo',self.add_group,True).pack(side='left',padx=3); self.btn(bar,'Editar grupo',self.edit_group).pack(side='left',padx=3); self.btn(bar,'Editar docente seleccionado',self.edit_teacher).pack(side='left',padx=3); self.btn(bar,'Eliminar docente',self.deactivate_teacher).pack(side='left',padx=3); self.btn(bar,'Nuevo docente',self.add_teacher).pack(side='left',padx=3)
         tk.Label(self.content,text='Grupos y asignación',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',12,'bold')).pack(anchor='w',pady=(12,3))
         gt=self.table(self.content,['ID','Grupo','Docente asignado','Alumnos','Activo'],[55,150,230,100,80],7); self.group_table=gt
         for r in query('SELECT g.id,g.nombre,u.nombre docente,(SELECT COUNT(*) FROM alumnos a WHERE a.grupo_id=g.id AND a.activo=1) alumnos,g.activo FROM grupos g LEFT JOIN usuarios u ON u.id=g.docente_id ORDER BY g.nombre'):
             gt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['docente'] or 'Sin asignar',r['alumnos'],'Sí' if r['activo'] else 'No'))
         tk.Label(self.content,text='Docentes',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',12,'bold')).pack(anchor='w',pady=(12,3))
-        dt=self.table(self.content,['ID','Nombre','Usuario','Grupo','Teléfono','Activo'],[55,180,110,120,110,180,70],7); self.teacher_table=dt
-        for r in query("SELECT u.id,u.nombre,u.usuario,u.telefono,u.correo,u.activo,g.nombre grupo FROM usuarios u LEFT JOIN grupos g ON g.docente_id=u.id WHERE u.rol='docente' ORDER BY u.nombre"):
-            dt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['usuario'],r['grupo'] or 'Sin grupo',r['telefono'] or '','Sí' if r['activo'] else 'No'))
+        dt=self.table(self.content,['ID','Nombre','Usuario','Grupo','Activo'],[55,220,150,160,80],7); self.teacher_table=dt
+        for r in query("SELECT u.id,u.nombre,u.usuario,u.activo,g.nombre grupo FROM usuarios u LEFT JOIN grupos g ON g.docente_id=u.id WHERE u.rol='docente' ORDER BY u.nombre"):
+            dt.insert('','end',iid=str(r['id']),values=(r['id'],r['nombre'],r['usuario'],r['grupo'] or 'Sin grupo','Sí' if r['activo'] else 'No'))
     def add_group(self):
         name=simpledialog.askstring('Nuevo grupo','Nombre del grupo (ej. 1° A):',parent=self)
         if name and name.strip():
@@ -570,23 +792,29 @@ class App(tk.Tk):
             except Exception as e: messagebox.showerror('Grupo',str(e))
     def teacher_form(self,uid=None):
         old=(query('SELECT * FROM usuarios WHERE id=%s',(uid,)) or [None])[0] if uid else None
-        groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre'); win=tk.Toplevel(self); win.title('Datos del docente'); win.geometry('470x470'); win.grab_set(); fields={}
-        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario'),('Teléfono','telefono'),('Correo','correo'),('Dirección','direccion')]:
-            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=self.entry(win); e.pack(fill='x',padx=18); e.insert(0,(old or {}).get(key) or ''); fields[key]=e
-        tk.Label(win,text='Contraseña inicial (dejar vacía para conservar)').pack(anchor='w',padx=18,pady=(9,1)); pw=self.entry(win,show='*'); pw.pack(fill='x',padx=18)
-        tk.Label(win,text='Grupo asignado').pack(anchor='w',padx=18,pady=(9,1)); current=next((g['nombre'] for g in groups if old and query('SELECT id FROM grupos WHERE id=%s AND docente_id=%s',(g['id'],uid))),groups[0]['nombre'] if groups else ''); gv=tk.StringVar(value=current); ttk.Combobox(win,textvariable=gv,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
+        groups=query('SELECT id,nombre FROM grupos WHERE activo=1 ORDER BY nombre')
+        win=tk.Toplevel(self); win.title('Datos del docente'); win.configure(bg='white'); win.transient(self)
+        self.center_window(win,470,340); win.grab_set(); fields={}
+        for label,key in [('Nombre completo','nombre'),('Nombre de usuario','usuario')]:
+            tk.Label(win,text=label,bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2))
+            e=self.entry(win); e.pack(fill='x',padx=18); e.insert(0,(old or {}).get(key) or ''); fields[key]=e
+        tk.Label(win,text='Contraseña inicial (dejar vacía para conservar)',bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2))
+        pw=self.password_field(win,40,'*')
+        tk.Label(win,text='Grupo asignado',bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2))
+        current=next((g['nombre'] for g in groups if old and query('SELECT id FROM grupos WHERE id=%s AND docente_id=%s',(g['id'],uid))),groups[0]['nombre'] if groups else '')
+        gv=tk.StringVar(value=current); ttk.Combobox(win,textvariable=gv,values=[g['nombre'] for g in groups],state='readonly').pack(fill='x',padx=18)
         def save():
             try:
                 name=fields['nombre'].get().strip(); user=fields['usuario'].get().strip()
                 if not name or not user: raise ValueError('Nombre y usuario son obligatorios.')
                 if uid:
-                    sql='UPDATE usuarios SET nombre=%s,usuario=%s,telefono=%s,correo=%s WHERE id=%s'; execute(sql,(name,user,fields['telefono'].get().strip(),fields['correo'].get().strip(),uid))
+                    execute('UPDATE usuarios SET nombre=%s,usuario=%s WHERE id=%s',(name,user,uid))
                     if pw.get().strip(): execute('UPDATE usuarios SET password_hash=%s WHERE id=%s',(hash_pw(pw.get().strip()),uid))
                     execute('UPDATE grupos SET docente_id=NULL WHERE docente_id=%s',(uid,))
                     if gv.get(): g=next(x for x in groups if x['nombre']==gv.get()); execute('UPDATE grupos SET docente_id=%s WHERE id=%s',(uid,g['id']))
                 else:
                     if not pw.get().strip(): raise ValueError('Define una contraseña inicial.')
-                    new=execute("INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono,correo) VALUES(%s,%s,%s,'docente',%s,%s)",(name,user,hash_pw(pw.get().strip()),fields['telefono'].get().strip(),fields['correo'].get().strip()))
+                    new=execute("INSERT INTO usuarios(nombre,usuario,password_hash,rol) VALUES(%s,%s,%s,'docente')",(name,user,hash_pw(pw.get().strip())))
                     if gv.get(): g=next(x for x in groups if x['nombre']==gv.get()); execute('UPDATE grupos SET docente_id=%s WHERE id=%s',(new,g['id']))
                 win.destroy(); self.groups()
             except Exception as e: messagebox.showerror('Docente',str(e))
@@ -595,6 +823,16 @@ class App(tk.Tk):
         uid=self.selected_id('teacher_table')
         if uid:self.teacher_form(uid)
     def add_teacher(self): self.teacher_form()
+    def deactivate_teacher(self):
+        uid=self.selected_id('teacher_table')
+        if not uid: return
+        if uid == self.user['id']:
+            messagebox.showwarning('Cuenta','No puedes desactivar la cuenta con la que tienes la sesión iniciada.')
+            return
+        if messagebox.askyesno('Eliminar docente','¿Deseas retirar al docente seleccionado? Su historial y registros escolares se conservarán.'):
+            execute('UPDATE usuarios SET activo=0 WHERE id=%s AND rol=\'docente\'',(uid,))
+            execute('UPDATE grupos SET docente_id=NULL WHERE docente_id=%s',(uid,))
+            self.groups()
     def incident_form(self,kind):
         group=self.get_group()
         self.heading('Registrar '+kind.lower(),f'El reporte se enviará a dirección y quedará guardado en el historial de {kind.lower()}.')
@@ -611,11 +849,7 @@ class App(tk.Tk):
             a=opts[sv.get()]; ti=title.get().strip(); de=desc.get('1.0','end').strip()
             if not ti or not de: messagebox.showwarning('Datos','Completa el título y la descripción.'); return
             try:
-                if kind=='Conducta':
-                    iid=execute('INSERT INTO conductas(alumno_id,grupo_id,docente_id,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],ti,sev.get(),de,measure.get().strip(),today()))
-                    if sev.get()=='Grave': execute('INSERT INTO alertas(alumno_id,grupo_id,docente_id,titulo,gravedad,descripcion,fecha,origen) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],ti,sev.get(),de,today(),'Conducta'))
-                else:
-                    iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,sev.get(),de,measure.get().strip(),today()))
+                iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,sev.get(),de,measure.get().strip(),today()))
                 directors=query("SELECT id FROM usuarios WHERE rol='director' AND activo=1")
                 priority='urgente' if sev.get()=='Grave' else 'alta' if sev.get()=='Media' else 'normal'
                 for d in directors: execute('INSERT INTO notificaciones(destinatario_id,emisor_id,tipo,titulo,mensaje,referencia_id,prioridad) VALUES(%s,%s,%s,%s,%s,%s,%s)',(d['id'],self.user['id'],kind.upper(),f'{kind}: {ti}',f"Alumno: {a['nombre']}\nGrupo: {group['nombre']}\nDocente: {self.user['nombre']}\nGravedad: {sev.get()}\n\n{de}\n\nMedida: {measure.get().strip() or 'Sin especificar'}",iid,priority))
@@ -625,13 +859,8 @@ class App(tk.Tk):
     def incidents_admin(self,kind):
         self.heading(kind+' recibidas','Reportes enviados por los docentes. Estos registros también permanecen en su historial correspondiente.')
         t=self.table(self.content,['Fecha','Alumno','Grupo','Docente','Gravedad','Título','Descripción','Medida'],[95,160,90,150,85,150,300,200],16)
-        rows = query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM conductas i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id ORDER BY i.id DESC LIMIT 400') if kind=='Conducta' else query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM incidencias i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id WHERE i.tipo=%s ORDER BY i.id DESC LIMIT 400',(kind,))
-        for r in rows:
+        for r in query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM incidencias i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id WHERE i.tipo=%s ORDER BY i.id DESC LIMIT 400',(kind,)):
             t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or ''))
-    def alerts_admin(self):
-        self.heading("Alertas","Solo alertas automaticas.")
-        t=self.table(self.content,["ID","Titulo","Mensaje"],[60,200,500],16)
-        [t.insert("","end",values=(r["id"],r["titulo"],r["mensaje"])) for r in query("SELECT id,titulo,mensaje FROM notificaciones WHERE destinatario_id=%s AND tipo="+q+"TRES_FALTAS"+q+" ORDER BY id DESC",(self.user["id"],))]
     def justifications_teacher(self):
         self.heading('Justificantes','Registra un justificante para una falta. Dirección revisará y aprobará o rechazará la solicitud.')
         group=self.get_group()
@@ -683,20 +912,6 @@ class App(tk.Tk):
         reason=self.entry(form); reason.pack(fill='x',padx=12,pady=4); reason.insert(0,'Motivo')
         commit=tk.Text(form,height=3); commit.pack(fill='x',padx=12,pady=4); commit.insert('1.0','Compromisos establecidos')
         follow=self.entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento AAAA-MM-DD (opcional)')
-         # Ordenar por apellidos A-Z y asignar número de lista automático
-        def _por_apellido(nom):
-            p = nom.strip().split()
-            if len(p) >= 3:
-                return (p[-2].lower(), p[-1].lower())
-            if len(p) == 2:
-                return (p[1].lower(), "")
-            return (p[0].lower(), "")
-        opts = dict(sorted(opts.items(), key=lambda kv: _por_apellido(kv[1]['nombre'])))
-
-        # Asignar número de lista según el orden ya ordenado
-        for i, (k, v) in enumerate(opts.items(), start=1):
-            v['lista'] = i
-            v['mostrar'] = f"{i}. {v['nombre']} - {v['grupo']}"
         def save():
             a=opts[sv.get()]; why=reason.get().strip(); commitments=commit.get('1.0','end').strip(); ti=title.get().strip() or 'Carta compromiso'; f=follow.get().strip()
             if not why or why=='Motivo' or not commitments or commitments=='Compromisos establecidos': messagebox.showwarning('Datos','Completa el motivo y los compromisos.'); return
@@ -707,23 +922,13 @@ class App(tk.Tk):
                 messagebox.showinfo('Carta','Carta compromiso registrada.'); self.commitments()
             except Exception as e: messagebox.showerror('Carta',str(e))
         self.btn(form,'Guardar carta compromiso',save,True).pack(anchor='e',padx=12,pady=8)
-        # --- Botones de Documentación PAEC ---
-tk.Label(self.content, text='Documentación PAEC - Formatos oficiales', bg=THEME['background'], fg=THEME['title'], font=('Segoe UI',13,'bold')).pack(anchor='w', pady=(15,4))
-doc_bar = tk.Frame(self.content, bg=THEME['background']); doc_bar.pack(fill='x')
-
-self.btn(doc_bar, 'Guion de llamada', lambda: self.print_documento_paec('GUION_LLAMADA', opts[sv.get()]['nombre'], opts[sv.get()]['grupo']), True).pack(side='left', padx=3)
-self.btn(doc_bar, 'Carta Compromiso', lambda: self.print_documento_paec('CARTA_COMPROMISO', opts[sv.get()]['nombre'], opts[sv.get()]['grupo']), True).pack(side='left', padx=3)
-self.btn(doc_bar, 'Acuerdo PAEC', lambda: self.print_documento_paec('ACUERDO_PAEC')).pack(side='left', padx=3)
-self.btn(doc_bar, 'Resumen Ejecutivo', lambda: self.print_documento_paec('RESUMEN_EJECUTIVO')).pack(side='left', padx=3)
         t=self.table(self.content,['ID','Fecha','Alumno','Grupo','Título','Motivo','Compromisos','Seguimiento','Estado'],[45,90,150,90,130,180,220,100,110],10); self.commit_table=t
         for r in query('SELECT c.*,a.nombre alumno,g.nombre grupo FROM cartas_compromiso c JOIN alumnos a ON a.id=c.alumno_id JOIN grupos g ON g.id=c.grupo_id ORDER BY c.id DESC LIMIT 300'):
             t.insert('','end',iid=str(r['id']),values=(r['id'],fmtdate(r['fecha']),r['alumno'],r['grupo'],r['titulo'],r['motivo'],r['compromisos'],fmtdate(r['fecha_seguimiento']) if r['fecha_seguimiento'] else '',r['estado']))
         bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x')
         self.btn(bar,'Imprimir / guardar PDF',lambda:self.print_commitment(t)).pack(side='left',padx=3)
         self.btn(bar,'Cambiar estado',lambda:self.change_commitment_state(t)).pack(side='left',padx=3)
-
     def print_commitment(self,t):
-                 
         cid=self.selected_id_from(t)
         if not cid:return
         r=query('SELECT c.*,a.nombre alumno,g.nombre grupo,u.nombre director FROM cartas_compromiso c JOIN alumnos a ON a.id=c.alumno_id JOIN grupos g ON g.id=c.grupo_id JOIN usuarios u ON u.id=c.director_id WHERE c.id=%s',(cid,))[0]
@@ -745,99 +950,6 @@ self.btn(doc_bar, 'Resumen Ejecutivo', lambda: self.print_documento_paec('RESUME
                 with open(path,'w',encoding='utf-8') as f:f.write(content)
             messagebox.showinfo('Carta','Documento guardado correctamente.')
         except Exception as e: messagebox.showerror('Carta',str(e))
-    def print_documento_paec(self, tipo, alumno_nombre='', grupo_nombre=''):
-    TITULOS = {
-        'GUION_LLAMADA': 'GUION DE LLAMADA TELEFÓNICA\nA MADRE, PADRE O TUTOR',
-        'CARTA_COMPROMISO': 'CARTA COMPROMISO\nDE ACOMPAÑAMIENTO ESCOLAR',
-        'ACUERDO_PAEC': 'ACUERDO DE VINCULACIÓN ACADÉMICA\nY COMUNITARIA (PAEC)',
-        'RESUMEN_EJECUTIVO': 'RESUMEN EJECUTIVO DE ENTREVISTAS',
-    }
-    TEXTOS = {
-        'GUION_LLAMADA': f"""Objetivo: Establecer contacto oportuno tras una alerta de inasistencias, retardos reiterados o incidencia escolar para conocer el contexto y acordar medidas de apoyo.
-
-1. Saludo e identificación (30 seg):
-"Buenos días/tardes. ¿Hablo con [Nombre del tutor], madre/padre/tutor de [Nombre del alumno/a] del grupo [Grado y grupo] de la Escuela Primaria Nezahualcóyotl? Le habla [Nombre del docente] de la escuela."
-
-2. Motivo de la llamada con enfoque preventivo (1 min):
-"El motivo de mi llamada es comunicarnos de manera preventiva porque en el registro escolar hemos notado [retardos / inasistencias / incidencia]. Queremos saber cómo está [Nombre del alumno/a] y si en casa se ha presentado alguna situación que esté influyendo."
-
-3. Escucha activa y contextualización (1-2 min):
-Escuchar sin interrumpir y registrar factores como: salud, clima, traslado o situaciones familiares.
-"Entiendo perfectamente, gracias por compartirme esto."
-
-4. Acuerdos y seguimiento (1 min):
-"Para apoyar a [Nombre del alumno/a] acordamos [medida concreta]. ¿Le parece bien que volvamos a revisar su avance en [fecha acordada]?"
-
-5. Cierre cordial (30 seg):
-"Agradezco mucho su tiempo y su apoyo para caminar juntos por el bienestar de [Nombre del alumno/a]. Quedo a sus órdenes."
-
-Alumno: {alumno_nombre} | Grupo: {grupo_nombre}""",
-        'CARTA_COMPROMISO': f"""Escuela Primaria Nezahualcóyotl — Seguimiento de Asistencia y Bienestar Escolar
-
-Lugar y fecha: __________________________
-Quien suscribe: C. __________________________ en mi carácter de madre / padre / tutor/a del alumno/a __________________________ cursante del ____ grado, grupo ____, reconozco haber sido informado(a) sobre la situación detectada:
-
-[ ] Inasistencias frecuentes
-[ ] Retardos reiterados
-[ ] Incidencia de convivencia / conducta
-[ ] Situación de salud o seguimiento especial
-
-Compromisos de la familia / tutor(a):
-1. Favorecer la puntualidad y asistencia regular del alumno/a, notificando oportunamente a la escuela cuando existan motivos de salud, traslado u otra eventualidad.
-2. Dar seguimiento en casa a las indicaciones, tareas o apoyos acordados con el docente.
-3. Mantener comunicación respetuosa y constante con el docente y la dirección escolar.
-
-Compromisos de la escuela:
-1. Registrar y dar seguimiento oportuno a la asistencia y evolución del alumno/a.
-2. Orientar a la familia sobre las medidas de apoyo académico que correspondan.
-
-Leído el presente documento y de común acuerdo, firmamos de conformidad:
-
-____________________________        ____________________________
-Nombre y firma de madre, padre o tutor/a        Nombre y firma del docente / autoridad escolar
-
-Alumno: {alumno_nombre} | Grupo: {grupo_nombre}""",
-        'ACUERDO_PAEC': """San Ramón, Huixquilucan, Estado de México.
-
-Partes que intervienen: Por una parte, el CECyTEM Plantel Huixquilucan, representado por la Mtra. Samantha García Ortiz (docente de Lengua y Comunicación III y enlace del proyecto con estudiantes de 3.º semestre de Técnico en Programación); por otra parte, la Escuela Primaria Nezahualcóyotl, a través de su dirección y cuerpo docente.
-
-Objeto del acuerdo:
-Establecer la colaboración para el diagnóstico, diseño e implementación de un Sistema de Alerta Temprana en Python orientado a apoyar el seguimiento de asistencia, retardos e incidencias escolares.
-
-Compromisos y dinámica de trabajo:
-1. Recolección de información: Realizar entrevistas y levantamiento de necesidades con directivos y docentes de la primaria.
-2. Seguridad: Las actividades se gestionarán mediante canales institucionales, evitando la exposición o interacción directa no regulada de los alumnos de bachillerato con los niños de primaria.
-3. Confidencialidad: Cualquier dato se tratará con fines estrictamente académicos, resguardando la identidad de los menores.
-4. Seguimiento: Ambas partes acuerdan mantener comunicación para la revisión de avances, conforme al cronograma septiembre 2026 – enero 2027.""",
-        'RESUMEN_EJECUTIVO': """Institución beneficiaria: Escuela Primaria Nezahualcóyotl (San Ramón, Huixquilucan).
-Fecha de registro: Septiembre - Octubre de 2026.
-
-Síntesis de la problemática identificada:
-
-• Factores de movilidad y distancia: El tránsito y la lejanía del domicilio generan llegadas tarde y ausencias, agravadas por lluvias o complicaciones de transporte.
-• Factores climáticos y de salud: Los cambios bruscos de clima y las lluvias favorecen enfermedades —principalmente infecciones respiratorias—.
-• Flujo actual: Las faltas suelen registrarse y atenderse al día siguiente. Cada grupo cuenta con una madre de familia que apoya en la comunicación y control de asistencia.
-• Casos de atención especial: Situaciones sensibles que requieren cuidado particular, como el caso de una alumna que requiere control de glucosa.
-• Escalamiento: Cuando una incidencia supera lo que puede resolver el docente, se reporta a dirección para emitir avisos oficiales.
-• Implicaciones para el sistema: Debe permitir registrar asistencias, retardos e incidencias con fecha y observación de contexto, distinguir casos con seguimiento especial y facilitar reportes claros.""",
-    }
-
-    # Ventana con el documento como texto escrito, sin PDF
-    win = tk.Toplevel(self); win.title(TITULOS[tipo].replace('\n',' ')); win.geometry('700x600'); win.configure(bg='white')
-    txt = tk.Text(win, wrap='word', font=('Segoe UI', 11), bg='white', fg='#19324D', padx=20, pady=15)
-    txt.pack(fill='both', expand=True)
-    # Título centrado y en negritas, como en el papel
-    txt.tag_configure('titulo', font=('Segoe UI', 14, 'bold'), justify='center', spacing_after=12)
-    txt.insert('end', TITULOS[tipo] + "\n\n", 'titulo')
-    txt.insert('end', TEXTOS[tipo])
-    txt.configure(state='disabled')
-    # Botón para guardar solo si lo quieren en TXT, pero NO en PDF
-    def guardar_txt():
-        path = filedialog.asksaveasfilename(defaultextension='.txt', filetypes=[('Documento de texto','*.txt')], initialfile=f'{tipo}.txt')
-        if path:
-            with open(path,'w',encoding='utf-8') as f: f.write(TITULOS[tipo] + "\n\n" + TEXTOS[tipo])
-            messagebox.showinfo('Documentación','Guardado como texto.')
-    self.btn(win, 'Guardar como texto (.txt)', guardar_txt, True).pack(pady=10)
     def change_commitment_state(self,t):
         cid=self.selected_id_from(t)
         if not cid:return
@@ -878,39 +990,47 @@ Síntesis de la problemática identificada:
             if mid: execute('UPDATE mensajes SET leido=1 WHERE id=%s AND destinatario_id=%s',(mid,self.user['id'])); self.message_inbox(kind,title)
         self.btn(self.content,'Marcar seleccionado como leído',mark).pack(anchor='e',pady=5)
     def users(self):
-        self.heading('Usuarios','Administración de cuentas, roles y contraseñas.')
-        bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x'); self.btn(bar,'Crear usuario',self.add_user,True).pack(side='left',padx=3); self.btn(bar,'Cambiar contraseña',self.change_password).pack(side='left',padx=3); self.btn(bar,'Desactivar cuenta',self.deactivate_user).pack(side='left',padx=3)
-        t=self.table(self.content,['ID','Usuario','Nombre','Rol','Teléfono','Activo'],[55,120,200,100,120,70],16); self.user_table=t
-        for r in query('SELECT id,usuario,nombre,rol,telefono,activo FROM usuarios ORDER BY rol,nombre'):
-            t.insert('','end',iid=str(r['id']),values=(r['id'],r['usuario'],r['nombre'],r['rol'],r['telefono'] or '','Sí' if r['activo'] else 'No'))
+        self.heading('Usuarios','Administración de cuentas, roles y contraseñas. Sin datos personales de contacto.')
+        bar=tk.Frame(self.content,bg=THEME['background']); bar.pack(fill='x')
+        self.btn(bar,'Crear usuario',self.add_user,True).pack(side='left',padx=3); self.btn(bar,'Cambiar contraseña',self.change_password).pack(side='left',padx=3); self.btn(bar,'Desactivar cuenta',self.deactivate_user).pack(side='left',padx=3)
+        t=self.table(self.content,['ID','Usuario','Nombre','Rol','Activo'],[60,170,260,120,90],16); self.user_table=t
+        for r in query('SELECT id,usuario,nombre,rol,activo FROM usuarios ORDER BY rol,nombre'):
+            t.insert('','end',iid=str(r['id']),values=(r['id'],r['usuario'],r['nombre'],r['rol'],'Sí' if r['activo'] else 'No'))
     def add_user(self):
-        win=tk.Toplevel(self); win.title('Crear usuario'); win.geometry('430x390'); win.grab_set(); fields=[]
-        for label,secret in [('Nombre completo',False),('Usuario',False),('Contraseña inicial',True),('Teléfono',False),('Correo',False)]:
-            tk.Label(win,text=label).pack(anchor='w',padx=18,pady=(9,1)); e=self.entry(win,show='*' if secret else ''); e.pack(fill='x',padx=18); fields.append(e)
-        role=tk.StringVar(value='docente'); ttk.Combobox(win,textvariable=role,values=['director','docente','tutor'],state='readonly').pack(fill='x',padx=18,pady=12)
+        win=tk.Toplevel(self); win.title('Crear usuario'); win.configure(bg='white'); win.transient(self)
+        self.center_window(win,430,360); win.grab_set(); fields=[]
+        for label in ('Nombre completo','Usuario'):
+            tk.Label(win,text=label,bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2)); e=self.entry(win); e.pack(fill='x',padx=18); fields.append(e)
+        tk.Label(win,text='Contraseña inicial',bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2)); pw=self.password_field(win,40,'*')
+        role=tk.StringVar(value='docente'); tk.Label(win,text='Rol',bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(12,2)); ttk.Combobox(win,textvariable=role,values=['director','docente','tutor'],state='readonly').pack(fill='x',padx=18)
         def save():
-            n,u,p,tel=[x.get().strip() for x in fields]
-            if not all((n,u,p)): messagebox.showwarning('Datos','Nombre, usuario y contraseña son obligatorios.'); return
-            try: execute('INSERT INTO usuarios(nombre,usuario,password_hash,rol,telefono) VALUES(%s,%s,%s,%s,%s)',(n,u,hash_pw(p),role.get(),tel)); win.destroy(); self.users()
+            n,u=[x.get().strip() for x in fields]; password=pw.get().strip()
+            if not all((n,u,password)): messagebox.showwarning('Datos','Nombre, usuario y contraseña son obligatorios.'); return
+            try: execute('INSERT INTO usuarios(nombre,usuario,password_hash,rol) VALUES(%s,%s,%s,%s)',(n,u,hash_pw(password),role.get())); win.destroy(); self.users()
             except Exception as e: messagebox.showerror('Usuario',str(e))
-        self.btn(win,'Crear cuenta',save,True).pack(pady=12)
+        self.btn(win,'Crear cuenta',save,True).pack(pady=15)
     def change_password(self):
         uid=self.selected_id('user_table')
-        if uid:
-            pw=simpledialog.askstring('Contraseña','Nueva contraseña:',show='*',parent=self)
-            if pw: execute('UPDATE usuarios SET password_hash=%s WHERE id=%s',(hash_pw(pw),uid)); messagebox.showinfo('Cuenta','Contraseña actualizada.')
+        if not uid:return
+        win=tk.Toplevel(self); win.title('Cambiar contraseña'); win.configure(bg='white'); win.transient(self); self.center_window(win,400,190); win.grab_set()
+        tk.Label(win,text='Nueva contraseña',bg='white',fg=THEME['title']).pack(anchor='w',padx=18,pady=(18,4)); pw=self.password_field(win,35,'*')
+        def save():
+            value=pw.get().strip()
+            if not value: messagebox.showwarning('Contraseña','Escribe una contraseña.'); return
+            execute('UPDATE usuarios SET password_hash=%s WHERE id=%s',(hash_pw(value),uid)); win.destroy(); messagebox.showinfo('Cuenta','Contraseña actualizada.')
+        self.btn(win,'Guardar contraseña',save,True).pack(pady=15)
     def deactivate_user(self):
         uid=self.selected_id('user_table')
         if uid and uid!=self.user['id'] and messagebox.askyesno('Confirmar','¿Desactivar esta cuenta?'): execute('UPDATE usuarios SET activo=0 WHERE id=%s',(uid,)); self.users()
     def tutor_view(self):
         self.heading('Consulta de información escolar','Vista de consulta de alumnos vinculados a esta cuenta de tutor.')
-        rows=query('SELECT a.nombre alumno,g.nombre grupo,a.numero_lista FROM alumnos a JOIN grupos g ON g.id=a.grupo_id WHERE a.tutor_usuario_id=%s AND a.activo=1 ORDER BY a.nombre',(self.user['id'],))
+        rows=query('SELECT a.nombre alumno,g.nombre grupo,a.numero_lista FROM alumnos a JOIN grupos g ON g.id=a.grupo_id WHERE a.tutor_usuario_id=%s AND a.activo=1 ORDER BY a.numero_lista',(self.user['id'],))
         t=self.table(self.content,['Alumno','Grupo','Número de lista'],[300,160,130],15)
         for r in rows:t.insert('','end',values=(r['alumno'],r['grupo'],r['numero_lista']))
 
 if __name__=='__main__':
     try:
-        initialize_db(); App().mainloop()
+        initialize_db(); rebuild_student_lists(); App().mainloop()
     except Exception as err:
         try:
             root=tk.Tk(); root.withdraw(); messagebox.showerror('Control Escolar - Inicio',str(err)); root.destroy()
