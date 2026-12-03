@@ -683,6 +683,20 @@ class App(tk.Tk):
         reason=self.entry(form); reason.pack(fill='x',padx=12,pady=4); reason.insert(0,'Motivo')
         commit=tk.Text(form,height=3); commit.pack(fill='x',padx=12,pady=4); commit.insert('1.0','Compromisos establecidos')
         follow=self.entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento AAAA-MM-DD (opcional)')
+         # Ordenar por apellidos A-Z y asignar número de lista automático
+        def _por_apellido(nom):
+            p = nom.strip().split()
+            if len(p) >= 3:
+                return (p[-2].lower(), p[-1].lower())
+            if len(p) == 2:
+                return (p[1].lower(), "")
+            return (p[0].lower(), "")
+        opts = dict(sorted(opts.items(), key=lambda kv: _por_apellido(kv[1]['nombre'])))
+
+        # Asignar número de lista según el orden ya ordenado
+        for i, (k, v) in enumerate(opts.items(), start=1):
+            v['lista'] = i
+            v['mostrar'] = f"{i}. {v['nombre']} - {v['grupo']}"
         def save():
             a=opts[sv.get()]; why=reason.get().strip(); commitments=commit.get('1.0','end').strip(); ti=title.get().strip() or 'Carta compromiso'; f=follow.get().strip()
             if not why or why=='Motivo' or not commitments or commitments=='Compromisos establecidos': messagebox.showwarning('Datos','Completa el motivo y los compromisos.'); return
