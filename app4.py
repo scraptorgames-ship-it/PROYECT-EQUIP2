@@ -304,7 +304,7 @@ class App(tk.Tk):
         self.content=tk.Frame(shell,bg=THEME['background']); self.content.pack(side='left',fill='both',expand=True)
         self.content_host=self.content
         role=self.user['rol']
-        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
+        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Notificaciones',self.notifications_director),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
         elif role=='docente': items=[('Pasar lista',self.attendance),('Conductas',lambda:self.incident_form('Conducta')),('Incidencias',lambda:self.incident_form('Incidencia')),('Justificantes',self.justifications_teacher),('Notificaciones recibidas',self.inbox_teacher),('Enviar mensaje al director',self.send_teacher_message)]
         else: items=[('Consulta de alumnos',self.tutor_view)]
         tk.Label(side,text='MENÚ PRINCIPAL',bg=THEME['sidebar'],fg='#B8E6F6',font=('Segoe UI',10,'bold')).pack(anchor='w',padx=17,pady=(22,13))
@@ -629,9 +629,17 @@ class App(tk.Tk):
         for r in rows:
             t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or ''))
     def alerts_admin(self):
-        self.heading("Alertas","Solo alertas automaticas.")
-        t=self.table(self.content,["ID","Titulo","Mensaje"],[60,200,500],16)
-        [t.insert("","end",values=(r["id"],r["titulo"],r["mensaje"])) for r in query("SELECT id,titulo,mensaje FROM notificaciones WHERE destinatario_id=%s AND tipo="+q+"TRES_FALTAS"+q+" ORDER BY id DESC",(self.user["id"],))]
+        self.heading("Alertas del director","Solo alertas graves de conductas. No incluye avisos normales.")
+        t=self.table(self.content,["Fecha","Alumno","Grupo","Docente","Gravedad","Titulo","Descripcion","Origen"],[100,160,90,150,85,180,300,90],16)
+        rows=query('SELECT al.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,al.gravedad,al.titulo,al.descripcion,al.origen FROM alertas al JOIN alumnos a ON a.id=al.alumno_id JOIN grupos g ON g.id=al.grupo_id JOIN usuarios u ON u.id=al.docente_id ORDER BY al.id DESC LIMIT 400')
+        for r in rows:
+            t.insert('','end',values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['origen']))
+    def notifications_director(self):
+        self.heading("Notificaciones del director","Solo avisos normales. Las alertas graves estan en Alertas.")
+        t=self.table(self.content,["Fecha","Tipo","Titulo","Mensaje","Prioridad"],[130,130,200,400,90],16)
+        rows=query('SELECT creada_en,tipo,titulo,mensaje,prioridad FROM notificaciones WHERE destinatario_id=%s ORDER BY id DESC LIMIT 400',(self.user['id'],))
+        for r in rows:
+            t.insert('','end',values=(str(r['creada_en']),r['tipo'],r['titulo'],r['mensaje'],r['prioridad']))
     def justifications_teacher(self):
         self.heading('Justificantes','Registra un justificante para una falta. Dirección revisará y aprobará o rechazará la solicitud.')
         group=self.get_group()
