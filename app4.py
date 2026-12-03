@@ -849,12 +849,15 @@ class App(tk.Tk):
         tk.Label(form,text='Medida o seguimiento (opcional)',bg='white').pack(anchor='w',padx=14,pady=(9,2)); measure=self.entry(form); measure.pack(fill='x',padx=14)
         def save():
             a=opts[sv.get()]; ti=title.get().strip(); de=desc.get('1.0','end').strip()
+            gravedad=gravedad.strip().capitalize()
+            
+            if gravedad not in ('Leve','Media','Grave'): gravedad='Leve'
             if not ti or not de: messagebox.showwarning('Datos','Completa el título y la descripción.'); return
             try:
-                iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,sev.get(),de,measure.get().strip(),today()))
+                iid=execute('INSERT INTO incidencias(alumno_id,grupo_id,docente_id,tipo,titulo,gravedad,descripcion,medida,fecha) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',(a['id'],group['id'],self.user['id'],kind,ti,gravedad,de,measure.get().strip(),today()))
                 directors=query("SELECT id FROM usuarios WHERE rol='director' AND activo=1")
-                priority='urgente' if sev.get()=='Grave' else 'alta' if sev.get()=='Media' else 'normal'
-                for d in directors: execute('INSERT INTO notificaciones(destinatario_id,emisor_id,tipo,titulo,mensaje,referencia_id,prioridad) VALUES(%s,%s,%s,%s,%s,%s,%s)',(d['id'],self.user['id'],kind.upper(),f'{kind}: {ti}',f"Alumno: {a['nombre']}\nGrupo: {group['nombre']}\nDocente: {self.user['nombre']}\nGravedad: {sev.get()}\n\n{de}\n\nMedida: {measure.get().strip() or 'Sin especificar'}",iid,priority))
+                priority='urgente' if gravedad=='Grave' else 'alta' if gravedad=='Media' else 'normal'
+                for d in directors: execute('INSERT INTO notificaciones(destinatario_id,emisor_id,tipo,titulo,mensaje,referencia_id,prioridad) VALUES(%s,%s,%s,%s,%s,%s,%s)',(d['id'],self.user['id'],kind.upper(),f'{kind}: {ti}',f"Alumno: {a['nombre']}\nGrupo: {group['nombre']}\nDocente: {self.user['nombre']}\nGravedad: {gravedad}\n\n{de}\n\nMedida: {measure.get().strip() or 'Sin especificar'}",iid,priority))
                 messagebox.showinfo(kind,'Reporte guardado y enviado a dirección.'); self.incident_form(kind)
             except Exception as e: messagebox.showerror(kind,str(e))
         self.btn(form,'Enviar reporte a dirección',save,True).pack(anchor='e',padx=14,pady=12)
