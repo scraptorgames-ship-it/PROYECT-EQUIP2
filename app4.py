@@ -304,7 +304,7 @@ class App(tk.Tk):
         self.content=tk.Frame(shell,bg=THEME['background']); self.content.pack(side='left',fill='both',expand=True)
         self.content_host=self.content
         role=self.user['rol']
-        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Notificaciones',self.notifications_director),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
+        if role=='director': items=[('Resumen y asistencia',self.summary),('Alumnos',self.students),('Docentes y grupos',self.groups),('Conductas recibidas',lambda:self.incidents_admin('Conducta')),('Alertas',self.alerts_admin),('Incidencias recibidas',lambda:self.incidents_admin('Incidencia')),('Justificantes',self.justifications_admin),('Cartas compromiso',self.commitments),('Enviar avisos',self.send_director_message),('Mensajes de docentes',self.inbox_director),('Usuarios',self.users)]
         elif role=='docente': items=[('Pasar lista',self.attendance),('Conductas',lambda:self.incident_form('Conducta')),('Incidencias',lambda:self.incident_form('Incidencia')),('Justificantes',self.justifications_teacher),('Notificaciones recibidas',self.inbox_teacher),('Enviar mensaje al director',self.send_teacher_message)]
         else: items=[('Consulta de alumnos',self.tutor_view)]
         tk.Label(side,text='MENÚ PRINCIPAL',bg=THEME['sidebar'],fg='#B8E6F6',font=('Segoe UI',10,'bold')).pack(anchor='w',padx=17,pady=(22,13))
@@ -629,17 +629,9 @@ class App(tk.Tk):
         for r in rows:
             t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or ''))
     def alerts_admin(self):
-        self.heading("Alertas del director","Solo alertas graves de conductas. No incluye avisos normales.")
-        t=self.table(self.content,["Fecha","Alumno","Grupo","Docente","Gravedad","Titulo","Descripcion","Origen"],[100,160,90,150,85,180,300,90],16)
-        rows=query('SELECT al.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,al.gravedad,al.titulo,al.descripcion,al.origen FROM alertas al JOIN alumnos a ON a.id=al.alumno_id JOIN grupos g ON g.id=al.grupo_id JOIN usuarios u ON u.id=al.docente_id ORDER BY al.id DESC LIMIT 400')
-        for r in rows:
-            t.insert('','end',values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['origen']))
-    def notifications_director(self):
-        self.heading("Notificaciones del director","Solo avisos normales. Las alertas graves estan en Alertas.")
-        t=self.table(self.content,["Fecha","Tipo","Titulo","Mensaje","Prioridad"],[130,130,200,400,90],16)
-        rows=query('SELECT creada_en,tipo,titulo,mensaje,prioridad FROM notificaciones WHERE destinatario_id=%s ORDER BY id DESC LIMIT 400',(self.user['id'],))
-        for r in rows:
-            t.insert('','end',values=(str(r['creada_en']),r['tipo'],r['titulo'],r['mensaje'],r['prioridad']))
+        self.heading("Alertas","Solo alertas automaticas.")
+        t=self.table(self.content,["ID","Titulo","Mensaje"],[60,200,500],16)
+        [t.insert("","end",values=(r["id"],r["titulo"],r["mensaje"])) for r in query("SELECT id,titulo,mensaje FROM notificaciones WHERE destinatario_id=%s AND tipo="+q+"TRES_FALTAS"+q+" ORDER BY id DESC",(self.user["id"],))]
     def justifications_teacher(self):
         self.heading('Justificantes','Registra un justificante para una falta. Dirección revisará y aprobará o rechazará la solicitud.')
         group=self.get_group()
@@ -729,6 +721,99 @@ class App(tk.Tk):
                 with open(path,'w',encoding='utf-8') as f:f.write(content)
             messagebox.showinfo('Carta','Documento guardado correctamente.')
         except Exception as e: messagebox.showerror('Carta',str(e))
+    def print_documento_paec(self, tipo, alumno_nombre='', grupo_nombre=''):
+    TITULOS = {
+        'GUION_LLAMADA': 'GUION DE LLAMADA TELEFÓNICA\nA MADRE, PADRE O TUTOR',
+        'CARTA_COMPROMISO': 'CARTA COMPROMISO\nDE ACOMPAÑAMIENTO ESCOLAR',
+        'ACUERDO_PAEC': 'ACUERDO DE VINCULACIÓN ACADÉMICA\nY COMUNITARIA (PAEC)',
+        'RESUMEN_EJECUTIVO': 'RESUMEN EJECUTIVO DE ENTREVISTAS',
+    }
+    TEXTOS = {
+        'GUION_LLAMADA': f"""Objetivo: Establecer contacto oportuno tras una alerta de inasistencias, retardos reiterados o incidencia escolar para conocer el contexto y acordar medidas de apoyo.
+
+1. Saludo e identificación (30 seg):
+"Buenos días/tardes. ¿Hablo con [Nombre del tutor], madre/padre/tutor de [Nombre del alumno/a] del grupo [Grado y grupo] de la Escuela Primaria Nezahualcóyotl? Le habla [Nombre del docente] de la escuela."
+
+2. Motivo de la llamada con enfoque preventivo (1 min):
+"El motivo de mi llamada es comunicarnos de manera preventiva porque en el registro escolar hemos notado [retardos / inasistencias / incidencia]. Queremos saber cómo está [Nombre del alumno/a] y si en casa se ha presentado alguna situación que esté influyendo."
+
+3. Escucha activa y contextualización (1-2 min):
+Escuchar sin interrumpir y registrar factores como: salud, clima, traslado o situaciones familiares.
+"Entiendo perfectamente, gracias por compartirme esto."
+
+4. Acuerdos y seguimiento (1 min):
+"Para apoyar a [Nombre del alumno/a] acordamos [medida concreta]. ¿Le parece bien que volvamos a revisar su avance en [fecha acordada]?"
+
+5. Cierre cordial (30 seg):
+"Agradezco mucho su tiempo y su apoyo para caminar juntos por el bienestar de [Nombre del alumno/a]. Quedo a sus órdenes."
+
+Alumno: {alumno_nombre} | Grupo: {grupo_nombre}""",
+        'CARTA_COMPROMISO': f"""Escuela Primaria Nezahualcóyotl — Seguimiento de Asistencia y Bienestar Escolar
+
+Lugar y fecha: __________________________
+Quien suscribe: C. __________________________ en mi carácter de madre / padre / tutor/a del alumno/a __________________________ cursante del ____ grado, grupo ____, reconozco haber sido informado(a) sobre la situación detectada:
+
+[ ] Inasistencias frecuentes
+[ ] Retardos reiterados
+[ ] Incidencia de convivencia / conducta
+[ ] Situación de salud o seguimiento especial
+
+Compromisos de la familia / tutor(a):
+1. Favorecer la puntualidad y asistencia regular del alumno/a, notificando oportunamente a la escuela cuando existan motivos de salud, traslado u otra eventualidad.
+2. Dar seguimiento en casa a las indicaciones, tareas o apoyos acordados con el docente.
+3. Mantener comunicación respetuosa y constante con el docente y la dirección escolar.
+
+Compromisos de la escuela:
+1. Registrar y dar seguimiento oportuno a la asistencia y evolución del alumno/a.
+2. Orientar a la familia sobre las medidas de apoyo académico que correspondan.
+
+Leído el presente documento y de común acuerdo, firmamos de conformidad:
+
+____________________________        ____________________________
+Nombre y firma de madre, padre o tutor/a        Nombre y firma del docente / autoridad escolar
+
+Alumno: {alumno_nombre} | Grupo: {grupo_nombre}""",
+        'ACUERDO_PAEC': """San Ramón, Huixquilucan, Estado de México.
+
+Partes que intervienen: Por una parte, el CECyTEM Plantel Huixquilucan, representado por la Mtra. Samantha García Ortiz (docente de Lengua y Comunicación III y enlace del proyecto con estudiantes de 3.º semestre de Técnico en Programación); por otra parte, la Escuela Primaria Nezahualcóyotl, a través de su dirección y cuerpo docente.
+
+Objeto del acuerdo:
+Establecer la colaboración para el diagnóstico, diseño e implementación de un Sistema de Alerta Temprana en Python orientado a apoyar el seguimiento de asistencia, retardos e incidencias escolares.
+
+Compromisos y dinámica de trabajo:
+1. Recolección de información: Realizar entrevistas y levantamiento de necesidades con directivos y docentes de la primaria.
+2. Seguridad: Las actividades se gestionarán mediante canales institucionales, evitando la exposición o interacción directa no regulada de los alumnos de bachillerato con los niños de primaria.
+3. Confidencialidad: Cualquier dato se tratará con fines estrictamente académicos, resguardando la identidad de los menores.
+4. Seguimiento: Ambas partes acuerdan mantener comunicación para la revisión de avances, conforme al cronograma septiembre 2026 – enero 2027.""",
+        'RESUMEN_EJECUTIVO': """Institución beneficiaria: Escuela Primaria Nezahualcóyotl (San Ramón, Huixquilucan).
+Fecha de registro: Septiembre - Octubre de 2026.
+
+Síntesis de la problemática identificada:
+
+• Factores de movilidad y distancia: El tránsito y la lejanía del domicilio generan llegadas tarde y ausencias, agravadas por lluvias o complicaciones de transporte.
+• Factores climáticos y de salud: Los cambios bruscos de clima y las lluvias favorecen enfermedades —principalmente infecciones respiratorias—.
+• Flujo actual: Las faltas suelen registrarse y atenderse al día siguiente. Cada grupo cuenta con una madre de familia que apoya en la comunicación y control de asistencia.
+• Casos de atención especial: Situaciones sensibles que requieren cuidado particular, como el caso de una alumna que requiere control de glucosa.
+• Escalamiento: Cuando una incidencia supera lo que puede resolver el docente, se reporta a dirección para emitir avisos oficiales.
+• Implicaciones para el sistema: Debe permitir registrar asistencias, retardos e incidencias con fecha y observación de contexto, distinguir casos con seguimiento especial y facilitar reportes claros.""",
+    }
+
+    # Ventana con el documento como texto escrito, sin PDF
+    win = tk.Toplevel(self); win.title(TITULOS[tipo].replace('\n',' ')); win.geometry('700x600'); win.configure(bg='white')
+    txt = tk.Text(win, wrap='word', font=('Segoe UI', 11), bg='white', fg='#19324D', padx=20, pady=15)
+    txt.pack(fill='both', expand=True)
+    # Título centrado y en negritas, como en el papel
+    txt.tag_configure('titulo', font=('Segoe UI', 14, 'bold'), justify='center', spacing_after=12)
+    txt.insert('end', TITULOS[tipo] + "\n\n", 'titulo')
+    txt.insert('end', TEXTOS[tipo])
+    txt.configure(state='disabled')
+    # Botón para guardar solo si lo quieren en TXT, pero NO en PDF
+    def guardar_txt():
+        path = filedialog.asksaveasfilename(defaultextension='.txt', filetypes=[('Documento de texto','*.txt')], initialfile=f'{tipo}.txt')
+        if path:
+            with open(path,'w',encoding='utf-8') as f: f.write(TITULOS[tipo] + "\n\n" + TEXTOS[tipo])
+            messagebox.showinfo('Documentación','Guardado como texto.')
+    self.btn(win, 'Guardar como texto (.txt)', guardar_txt, True).pack(pady=10)
     def change_commitment_state(self,t):
         cid=self.selected_id_from(t)
         if not cid:return
