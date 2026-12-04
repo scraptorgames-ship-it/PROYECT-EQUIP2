@@ -423,18 +423,18 @@ class App(tk.Tk):
         tk.Label(form,text='Inicia sesión para ingresar al sistema escolar',bg='white',fg=THEME['subtitle'],font=('Segoe UI',25)).pack(anchor='center',pady=(0,28))
         tk.Label(form,text='Ingresa tu Nombre de Usuario:',bg='white',fg=THEME['title'],font=('Segoe UI',20,'bold')).pack(anchor='center')
         user_wrap=tk.Frame(form,bg='white'); user_wrap.pack(fill='x',padx=18,pady=(5,18))
-        self.user_entry=self.entry(user_wrap,font=('Segoe UI',12),width=50,bg='#47718B',fg='#F3F5F5',
+        self.user_entry=self.entry(user_wrap,font=('Segoe UI',12),width=44,bg='#47718B',fg='#F3F5F5',
                                    insertbackground='#FFFFFF')
-        self.user_entry.pack(fill='x',ipady=9)
+        self.user_entry.pack(ipady=9)
         tk.Label(form,text='Ingresa Tu Contraseña:',bg='white',fg=THEME['title'],font=('Segoe UI',20,'bold')).pack(anchor='center')
         pass_wrap=tk.Frame(form,bg='white'); pass_wrap.pack(fill='x',padx=18,pady=(5,22))
-        self.pass_entry=self.entry(pass_wrap,font=('Segoe UI',12),show='●',width=50,bg='#47718B',fg='#F3F5F5',
+        self.pass_entry=self.entry(pass_wrap,font=('Segoe UI',12),show='●',width=44,bg='#47718B',fg='#F3F5F5',
                                    insertbackground='#FFFFFF')
-        self.pass_entry.pack(fill='x',ipady=9)
+        self.pass_entry.pack(ipady=9)
         self.login_eye=tk.Button(pass_wrap,text='👁',command=self.toggle_login_password,relief='flat',bd=0,
                                  bg='#47718B',activebackground='#47718B',fg='#F3F5F5',
                                  font=('Segoe UI',11),cursor='hand2',padx=5,pady=0)
-        self.login_eye.place(relx=1.0,rely=0.5,anchor='e',x=-5)
+        self.login_eye.place(relx=0.8,rely=0.5,anchor='e',x=-5)
         tk.Label(form,text='',bg='white',fg=THEME['title'],font=('Segoe UI',11,'bold')).pack(anchor='center')
 
         self.btn(form,'Iniciar sesión',self.do_login,True, width=40).pack(ipady=.5)
@@ -1047,7 +1047,7 @@ class App(tk.Tk):
         title=self.entry(form); title.pack(fill='x',padx=12,pady=4); title.insert(0,'Título de la carta')
         reason=self.entry(form); reason.pack(fill='x',padx=12,pady=4); reason.insert(0,'Motivo')
         commit=tk.Text(form,height=3); commit.pack(fill='x',padx=12,pady=4); commit.insert('1.0','Compromisos establecidos')
-        follow=self.entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento AAAA-MM-DD (opcional)')
+        follow=self.entry(form); follow.pack(fill='x',padx=12,pady=4); follow.insert(0,'Fecha de seguimiento(opcional)')
         def save():
             a=opts[sv.get()]; why=reason.get().strip(); commitments=commit.get('1.0','end').strip(); ti=title.get().strip() or 'Carta compromiso'; f=follow.get().strip()
             if not why or why=='Motivo' or not commitments or commitments=='Compromisos establecidos': messagebox.showwarning('Datos','Completa el motivo y los compromisos.'); return
