@@ -844,7 +844,7 @@ class App(tk.Tk):
         form=tk.Frame(self.content,bg='white'); form.pack(fill='x',pady=10); opts={f"{a['nombre']} · {group['nombre']}":a for a in students}; sv=tk.StringVar(value=next(iter(opts)))
         tk.Label(form,text='Alumno',bg='white').pack(anchor='w',padx=14,pady=(12,2)); ttk.Combobox(form,textvariable=sv,values=list(opts),state='readonly').pack(fill='x',padx=14)
         tk.Label(form,text='Título',bg='white').pack(anchor='w',padx=14,pady=(9,2)); title=self.entry(form); title.pack(fill='x',padx=14)
-        tk.Label(form,text='Gravedad',bg='white').pack(anchor='w',padx=14,pady=(9,2)); sev=tk.StringVar(value='Leve'); ttk.Combobox(form,textvariable=sev,values=['Leve','Media','Grave'],state='readonly').pack(fill='x',padx=14)
+        tk.Label(form,text='Gravedad',bg='white').pack(anchor='w',padx=14,pady=(9,2)); sev=tk.StringVar(value='Leve'); sev_combo=ttk.Combobox(form,textvariable=sev,values=['Leve','Media','Grave'],state='readonly'); sev_combo.pack(fill='x',padx=14); sev_combo.bind('<<ComboboxSelected>>', lambda e: sev.set(sev_combo.get()))
         tk.Label(form,text='Descripción',bg='white').pack(anchor='w',padx=14,pady=(9,2)); desc=tk.Text(form,height=5); desc.pack(fill='x',padx=14)
         tk.Label(form,text='Medida o seguimiento (opcional)',bg='white').pack(anchor='w',padx=14,pady=(9,2)); measure=self.entry(form); measure.pack(fill='x',padx=14)
         def save():
