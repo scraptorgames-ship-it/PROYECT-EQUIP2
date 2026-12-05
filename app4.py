@@ -542,8 +542,31 @@ class App(tk.Tk):
             self.btn(detail,'Cerrar',detail.destroy,True).pack(anchor='e',padx=18,pady=14)
             load(current['category'])
             self.refresh_notification_badge()
+            self.refresh_notification_kpis()
+        def mark_selected_read():
+            selected=tree.selection()
+            if not selected:
+                messagebox.showwarning('Selecciona','Selecciona una notificación o mensaje para marcarlo como leído.',parent=win)
+                return
+            iid=selected[0]
+            try:
+                if iid.startswith('M'):
+                    mid=int(iid[1:])
+                    execute("UPDATE mensajes SET leido=1 WHERE id=%s AND destinatario_id=%s AND tipo='DOCENTE_DIRECTOR'",(mid,self.user['id']))
+                elif iid.startswith('N'):
+                    nid=int(iid[1:])
+                    execute('UPDATE notificaciones SET leida=1 WHERE id=%s AND destinatario_id=%s',(nid,self.user['id']))
+                load(current['category'])
+                self.refresh_notification_badge()
+                self.refresh_notification_kpis()
+            except Exception as e:
+                messagebox.showerror('Notificaciones',str(e),parent=win)
+
         tree.bind('<Double-1>',open_selected)
-        self.btn(win,'Abrir seleccionada',open_selected,True).pack(anchor='e',padx=18,pady=(0,14))
+        actions=tk.Frame(win,bg=THEME['background'])
+        actions.pack(fill='x',padx=18,pady=(0,14))
+        self.btn(actions,'Marcar como leída',mark_selected_read).pack(side='left')
+        self.btn(actions,'Abrir seleccionada',open_selected,True).pack(side='right')
         load(start_category if start_category in cats else 'Alertas graves')
 
     def notifications_view(self, category):
@@ -569,6 +592,22 @@ class App(tk.Tk):
         c=tk.Frame(parent,bg=bg,highlightbackground=THEME['border'],highlightthickness=1); c.pack(side='left',fill='x',expand=True,padx=5,pady=5)
         tk.Label(c,text=label.upper(),bg=bg,fg=fg,font=('Segoe UI',9,'bold')).pack(anchor='w',padx=13,pady=(12,2))
         tk.Label(c,text=str(value),bg=bg,fg=fg,font=('Segoe UI',25,'bold')).pack(anchor='w',padx=13,pady=(0,12))
+        return c
+
+    def refresh_notification_kpis(self):
+        """Actualiza los KPI visibles sin borrar ni modificar el historial."""
+        if not self.user or self.user.get('rol') != 'director':
+            return
+        labels = getattr(self, 'notification_kpi_labels', {})
+        if not labels:
+            return
+        try:
+            counts = self.notification_counts()
+            for category, widget in labels.items():
+                if widget.winfo_exists():
+                    widget.configure(text=str(counts.get(category, 0)))
+        except Exception:
+            pass
     def scroll_page(self):
         outer=self.content
         canvas=tk.Canvas(outer,bg=THEME['background'],highlightthickness=0)
@@ -597,10 +636,12 @@ class App(tk.Tk):
             tk.Label(self.content,text='Notificaciones pendientes por categoría',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(12,3))
             notification_row=tk.Frame(self.content,bg=THEME['background']); notification_row.pack(fill='x')
             counts=self.notification_counts()
+            self.notification_kpi_labels={}
             for label in ('Mensajes de docentes','Alertas graves','Conductas','Incidencias','Otras alertas'):
                 color_bg=THEME['notifications_bg'] if label=='Alertas graves' else THEME['card_neutral_bg']
                 color_fg=THEME['notifications_fg'] if label=='Alertas graves' else THEME['card_neutral_fg']
-                self.card(notification_row,label,counts[label],color_bg,color_fg)
+                card_frame=self.card(notification_row,label,counts[label],color_bg,color_fg)
+                self.notification_kpi_labels[label]=card_frame.winfo_children()[1]
             tk.Label(self.content,text='Resumen por grupo',bg=THEME['background'],fg=THEME['title'],font=('Segoe UI',13,'bold')).pack(anchor='w',pady=(15,5))
             t=self.table(self.content,['Grupo','Alumnos','Presentes','Faltas','Justificadas','Pendientes','Retardos'],[130,90,95,80,105,100,90],9)
             rows=query("""SELECT g.id,g.nombre,COUNT(DISTINCT a.id) alumnos,
@@ -950,10 +991,41 @@ class App(tk.Tk):
                     except Exception: pass
         self.btn(form,'Enviar reporte a dirección',save,True).pack(anchor='e',padx=14,pady=12)
     def incidents_admin(self,kind):
-        self.heading(kind+' recibidas','Reportes enviados por los docentes. Estos registros también permanecen en su historial correspondiente.')
-        t=self.table(self.content,['Fecha','Alumno','Grupo','Docente','Gravedad','Título','Descripción','Medida'],[95,160,90,150,85,150,300,200],16)
-        for r in query('SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,i.gravedad,i.titulo,i.descripcion,i.medida FROM incidencias i JOIN alumnos a ON a.id=i.alumno_id JOIN grupos g ON g.id=i.grupo_id JOIN usuarios u ON u.id=i.docente_id WHERE i.tipo=%s ORDER BY i.id DESC LIMIT 400',(kind,)):
-            t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or ''))
+        """Historial de reportes del docente; permite cerrar su aviso pendiente sin borrar evidencia."""
+        self.heading(kind+' recibidas','Historial de reportes enviados por los docentes. Marcar como leída solo quita el aviso pendiente; el reporte permanece guardado.')
+        t=self.table(self.content,['Fecha','Alumno','Grupo','Docente','Gravedad','Título','Descripción','Medida','Aviso'],[95,150,80,130,75,140,250,160,85],16)
+        rows=query("""SELECT i.id,i.fecha,a.nombre alumno,g.nombre grupo,u.nombre docente,
+                         i.gravedad,i.titulo,i.descripcion,i.medida,
+                         MAX(CASE WHEN n.id IS NOT NULL THEN 1 ELSE 0 END) tiene_aviso,
+                         MAX(CASE WHEN n.leida=0 THEN 1 ELSE 0 END) pendiente
+                  FROM incidencias i
+                  JOIN alumnos a ON a.id=i.alumno_id
+                  JOIN grupos g ON g.id=i.grupo_id
+                  JOIN usuarios u ON u.id=i.docente_id
+                  LEFT JOIN notificaciones n ON n.referencia_id=i.id
+                       AND n.destinatario_id=%s AND n.tipo=%s
+                  WHERE i.tipo=%s
+                  GROUP BY i.id,i.fecha,a.nombre,g.nombre,u.nombre,i.gravedad,i.titulo,i.descripcion,i.medida
+                  ORDER BY i.id DESC LIMIT 400""",(self.user['id'],kind.upper(),kind))
+        for r in rows:
+            status='Pendiente' if r['pendiente'] else ('Leído' if r['tiene_aviso'] else 'Sin aviso')
+            t.insert('','end',iid=str(r['id']),values=(fmtdate(r['fecha']),r['alumno'],r['grupo'],r['docente'],r['gravedad'],r['titulo'],r['descripcion'],r['medida'] or '',status))
+        def mark_report_read():
+            report_id=self.selected_id_from(t)
+            if not report_id:
+                messagebox.showwarning('Selecciona','Selecciona una conducta o incidencia para marcar su aviso como leído.')
+                return
+            try:
+                # Solo actualiza el estado de lectura del aviso dirigido a este director.
+                # El reporte original en incidencias se conserva como evidencia histórica.
+                execute('UPDATE notificaciones SET leida=1 WHERE destinatario_id=%s AND referencia_id=%s AND tipo=%s',(self.user['id'],report_id,kind.upper()))
+                self.incidents_admin(kind)
+                self.refresh_notification_badge()
+                self.refresh_notification_kpis()
+            except Exception as e:
+                messagebox.showerror('Reportes recibidos',str(e))
+        self.btn(self.content,'Marcar aviso seleccionado como leído',mark_report_read).pack(anchor='e',pady=6)
+
     def justifications_teacher(self):
         self.heading('Justificantes','Registra un justificante para una falta. Adjunta una foto JPG o PNG de máximo 2 MB; dirección recibirá el motivo y la evidencia.')
         group=self.get_group()
@@ -1123,7 +1195,12 @@ class App(tk.Tk):
             t.insert('','end',iid=str(r['id']),values=(r['id'],r['creado_en'],r['remitente'],r['titulo'],r['mensaje'],'Leído' if r['leido'] else 'Nuevo'))
         def mark():
             mid=self.selected_id_from(t)
-            if mid: execute('UPDATE mensajes SET leido=1 WHERE id=%s AND destinatario_id=%s',(mid,self.user['id'])); self.message_inbox(kind,title)
+            if mid:
+                execute('UPDATE mensajes SET leido=1 WHERE id=%s AND destinatario_id=%s',(mid,self.user['id']))
+                self.message_inbox(kind,title)
+                if self.user.get('rol')=='director':
+                    self.refresh_notification_badge()
+                    self.refresh_notification_kpis()
         self.btn(self.content,'Marcar seleccionado como leído',mark).pack(anchor='e',pady=5)
     def users(self):
         self.heading('Usuarios','Administración de cuentas, roles y contraseñas. Sin datos personales de contacto.')
