@@ -54,7 +54,7 @@ def connect(database=True):
         import mysql.connector
         cfg=dict(DB_CONFIG)
         if database: cfg['database']=DB_NAME
-        return mysql.connector.connect(**cfg)
+        return mysql.connector.connect(**cfg, use_pure=True)
     except Exception as e:
         raise RuntimeError('No se pudo conectar a MySQL. Enciende MySQL en XAMPP y revisa la configuración NEZA_DB_*.\n\n'+str(e))
 
@@ -1243,8 +1243,23 @@ class App(tk.Tk):
 
 if __name__=='__main__':
     try:
-        initialize_db(); rebuild_student_lists(); App().mainloop()
+        # La base de datos debe existir previamente en MySQL/XAMPP.
+        # Al iniciar, solo comprobamos la conexión: no creamos la BD,
+        # no creamos tablas, no insertamos usuarios/grupos ni alteramos registros.
+        con = connect(database=True)
+        con.close()
+        App().mainloop()
     except Exception as err:
         try:
-            root=tk.Tk(); root.withdraw(); messagebox.showerror('Control Escolar - Inicio',str(err)); root.destroy()
-        except Exception: print('Error al iniciar:',err,file=sys.stderr)
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror(
+                'Control Escolar - Inicio',
+                'No se pudo iniciar la aplicación.\\n\\n'
+                'Comprueba que MySQL esté encendido en XAMPP y que exista '
+                f'la base de datos «{DB_NAME}».\\n\\nDetalle técnico:\\n{err}'
+            )
+            root.destroy()
+        except Exception:
+            print('Error al iniciar:', err, file=sys.stderr)
+
